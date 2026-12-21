@@ -1,0 +1,81 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root,
+  [data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #141614;
+    --bg-elevated: #1c1e1c;
+    --bg-muted: #181a18;
+    --bg-hover: #232623;
+    --border: #2e322e;
+    --text: #e7e4dc;
+    --text-muted: #a3a59c;
+    --text-faint: #74776f;
+    --safe: #8aa882;
+    --review: #c2a36b;
+    --protect: #c48980;
+    --safe-soft: rgba(138, 168, 130, 0.16);
+    --review-soft: rgba(194, 163, 107, 0.16);
+    --protect-soft: rgba(196, 137, 128, 0.16);
+    --accent: #d8d3c7;
+    --accent-ink: #1a1c1a;
+  }
+
+  [data-theme="light"] {
+    color-scheme: light;
+    --bg: #f4f1ea;
+    --bg-elevated: #fffcf7;
+    --bg-muted: #ebe6dc;
+    --bg-hover: #e4dfd4;
+    --border: #d8d2c6;
+    --text: #2b2d29;
+    --text-muted: #5f635c;
+    --text-faint: #85887f;
+    --safe: #4f6d4a;
+    --review: #8a6a32;
+    --protect: #8d534c;
+    --safe-soft: rgba(79, 109, 74, 0.12);
+    --review-soft: rgba(138, 106, 50, 0.12);
+    --protect-soft: rgba(141, 83, 76, 0.12);
+    --accent: #2f332e;
+    --accent-ink: #f7f4ee;
+  }
+
+  html,
+  body,
+  #root {
+    min-height: 100%;
+  }
+
+  body {
+    margin: 0;
+    background-color: var(--bg);
+    color: var(--text);
+    font-family: "Segoe UI", "IBM Plex Sans", "Candara", sans-serif;
+  }
+
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  ::-webkit-scrollbar-track {
+    background: var(--bg);
+  }
+  ::-webkit-scrollbar-thumb {
+    background: var(--border);
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: var(--text-faint);
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.font-mono-path {
+  font-family: "Cascadia Mono", "IBM Plex Mono", Consolas, ui-monospace, monospace;
+}

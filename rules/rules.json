@@ -1,0 +1,242 @@
+{
+  "schema_version": 2,
+  "version": "2026.12.21-beta.1",
+  "updated_at": "2026-12-21T00:00:00Z",
+  "signature": null,
+  "public_key_id": "unclog-ed25519-v1",
+  "agents": [
+    {
+      "id": "claude-code",
+      "name": "Claude Code",
+      "category": "ai_agent",
+      "process_match": [
+        { "exe": "claude.exe" },
+        { "exe": "node.exe", "cmdline_contains": ["claude", "@anthropic-ai/claude-code"] }
+      ],
+      "roots": ["%USERPROFILE%\\.claude"],
+      "safe_paths": ["debug", "shell-snapshots", "todos", "statsig"],
+      "review_paths": ["projects", "file-history", "worktrees"],
+      "protected_paths": [".credentials.json", "settings.json", "CLAUDE.md"],
+      "native_relocation": {
+        "env_var": "CLAUDE_CONFIG_DIR",
+        "default_relative_path": ".claude"
+      },
+      "relocatable_subfolders": ["projects", "file-history"]
+    },
+    {
+      "id": "codex",
+      "name": "OpenAI Codex CLI",
+      "category": "ai_agent",
+      "process_match": [
+        { "exe": "codex.exe" },
+        { "exe": "node.exe", "cmdline_contains": ["codex", "@openai/codex"] }
+      ],
+      "roots": ["%USERPROFILE%\\.codex"],
+      "safe_paths": [".tmp", "tmp", "cache", "log"],
+      "review_paths": ["sessions", "archived_sessions", "worktrees", "sqlite"],
+      "protected_paths": ["auth.json", "config.toml", "AGENTS.md"],
+      "relocatable_subfolders": ["sessions", "archived_sessions"]
+    },
+    {
+      "id": "cursor",
+      "name": "Cursor",
+      "category": "ai_agent",
+      "process_match": [
+        { "exe": "Cursor.exe" }
+      ],
+      "roots": ["%APPDATA%\\Cursor", "%USERPROFILE%\\.cursor"],
+      "safe_paths": ["CachedData", "Cache", "Code Cache", "GPUCache", "logs", "Crashpad", "Service Worker\\CacheStorage"],
+      "review_paths": ["User\\workspaceStorage", "User\\History", "projects", "worktrees"],
+      "protected_paths": ["User\\settings.json", "User\\keybindings.json", "mcp.json"],
+      "relocatable_subfolders": ["User\\workspaceStorage", "CachedData"]
+    },
+    {
+      "id": "vscode",
+      "name": "VS Code",
+      "category": "ai_agent",
+      "process_match": [
+        { "exe": "Code.exe" }
+      ],
+      "roots": ["%APPDATA%\\Code", "%USERPROFILE%\\.vscode"],
+      "safe_paths": ["CachedData", "Cache", "Code Cache", "GPUCache", "logs", "Crashpad", "CachedExtensionVSIXs"],
+      "review_paths": ["User\\workspaceStorage", "User\\History"],
+      "protected_paths": ["User\\settings.json", "User\\keybindings.json"],
+      "relocatable_subfolders": ["User\\workspaceStorage", "CachedData"]
+    },
+    {
+      "id": "windsurf",
+      "name": "Windsurf",
+      "category": "ai_agent",
+      "process_match": [
+        { "exe": "Windsurf.exe" }
+      ],
+      "roots": ["%APPDATA%\\Windsurf", "%USERPROFILE%\\.windsurf"],
+      "safe_paths": ["CachedData", "Cache", "Code Cache", "GPUCache", "logs", "Crashpad"],
+      "review_paths": ["User\\workspaceStorage", "User\\History"],
+      "protected_paths": ["User\\settings.json", "User\\keybindings.json"],
+      "relocatable_subfolders": ["User\\workspaceStorage", "CachedData"]
+    },
+    {
+      "id": "opencode",
+      "name": "OpenCode",
+      "category": "ai_agent",
+      "process_match": [
+        { "exe": "opencode.exe" }
+      ],
+      "roots": ["%USERPROFILE%\\.local\\share\\opencode"],
+      "safe_paths": ["log"],
+      "review_paths": ["snapshot", "storage"],
+      "protected_paths": ["auth.json", "config.json"],
+      "relocatable_subfolders": ["snapshot", "storage"]
+    },
+    {
+      "id": "zed",
+      "name": "Zed",
+      "category": "ai_agent",
+      "process_match": [
+        { "exe": "Zed.exe" }
+      ],
+      "roots": ["%LOCALAPPDATA%\\Zed"],
+      "safe_paths": ["logs", "cache"],
+      "review_paths": ["conversations", "db"],
+      "protected_paths": ["settings.json", "keymap.json"],
+      "relocatable_subfolders": ["conversations"]
+    },
+    {
+      "id": "gemini-cli",
+      "name": "Gemini CLI / Antigravity",
+      "category": "ai_agent",
+      "process_match": [
+        { "exe": "gemini.exe" },
+        { "exe": "node.exe", "cmdline_contains": ["gemini-cli", "@google/gemini-cli"] }
+      ],
+      "roots": ["%USERPROFILE%\\.gemini", "%USERPROFILE%\\.antigravity"],
+      "safe_paths": ["tmp", "logs", "cache"],
+      "review_paths": ["history", "sessions"],
+      "protected_paths": ["oauth_creds.json", "settings.json"],
+      "relocatable_subfolders": ["history"]
+    },
+    {
+      "id": "ollama",
+      "name": "Ollama Local Models",
+      "category": "ai_agent",
+      "process_match": [
+        { "exe": "ollama.exe" },
+        { "exe": "ollama app.exe" }
+      ],
+      "roots": ["%USERPROFILE%\\.ollama"],
+      "safe_paths": ["logs"],
+      "review_paths": ["models"],
+      "protected_paths": ["id_ed25519", "id_ed25519.pub"],
+      "native_relocation": {
+        "env_var": "OLLAMA_MODELS",
+        "default_relative_path": ".ollama\\models"
+      },
+      "relocatable_subfolders": ["models"]
+    },
+    {
+      "id": "huggingface",
+      "name": "HuggingFace Cache",
+      "category": "dev_cache",
+      "process_match": [
+        { "exe": "hf.exe" },
+        { "exe": "python.exe", "cmdline_contains": ["huggingface", "transformers", "diffusers"] }
+      ],
+      "roots": ["%USERPROFILE%\\.cache\\huggingface"],
+      "safe_paths": ["xet", "tmp"],
+      "review_paths": ["hub", "datasets"],
+      "protected_paths": ["token", "stored_tokens"],
+      "native_relocation": {
+        "env_var": "HF_HOME",
+        "default_relative_path": ".cache\\huggingface"
+      },
+      "relocatable_subfolders": ["hub", "datasets"]
+    },
+    {
+      "id": "cargo",
+      "name": "Rust Cargo Cache",
+      "category": "dev_cache",
+      "process_match": [
+        { "exe": "cargo.exe" },
+        { "exe": "rustc.exe" }
+      ],
+      "roots": ["%USERPROFILE%\\.cargo"],
+      "safe_paths": ["registry\\cache", "registry\\src", "git\\checkouts", "git\\db"],
+      "review_paths": ["registry\\index", "bin"],
+      "protected_paths": ["credentials.toml", "config.toml"],
+      "native_relocation": {
+        "env_var": "CARGO_HOME",
+        "default_relative_path": ".cargo"
+      },
+      "relocatable_subfolders": ["registry", "git"]
+    },
+    {
+      "id": "npm-cache",
+      "name": "npm Cache",
+      "category": "dev_cache",
+      "process_match": [
+        { "exe": "node.exe", "cmdline_contains": ["npm-cli.js"] }
+      ],
+      "roots": ["%LOCALAPPDATA%\\npm-cache", "%APPDATA%\\npm-cache"],
+      "safe_paths": ["_cacache", "_logs", "_npx"],
+      "review_paths": [],
+      "protected_paths": [],
+      "relocatable_subfolders": []
+    },
+    {
+      "id": "pnpm-store",
+      "name": "pnpm Content Store",
+      "category": "dev_cache",
+      "process_match": [
+        { "exe": "pnpm.exe" },
+        { "exe": "node.exe", "cmdline_contains": ["pnpm"] }
+      ],
+      "roots": ["%LOCALAPPDATA%\\pnpm", "%LOCALAPPDATA%\\pnpm-cache"],
+      "safe_paths": ["metadata-cache", "dlx"],
+      "review_paths": ["store"],
+      "protected_paths": [],
+      "relocatable_subfolders": []
+    },
+    {
+      "id": "yarn-cache",
+      "name": "Yarn Cache",
+      "category": "dev_cache",
+      "process_match": [
+        { "exe": "node.exe", "cmdline_contains": ["yarn"] }
+      ],
+      "roots": ["%LOCALAPPDATA%\\Yarn\\Cache"],
+      "safe_paths": ["v6", "v4"],
+      "review_paths": [],
+      "protected_paths": [],
+      "relocatable_subfolders": []
+    },
+    {
+      "id": "pip-uv-cache",
+      "name": "Python pip & uv Caches",
+      "category": "dev_cache",
+      "process_match": [
+        { "exe": "uv.exe" },
+        { "exe": "python.exe", "cmdline_contains": ["pip"] }
+      ],
+      "roots": ["%LOCALAPPDATA%\\pip\\cache", "%LOCALAPPDATA%\\uv\\cache"],
+      "safe_paths": ["http", "http-v2", "wheels", "archive-v0", "wheels-v3"],
+      "review_paths": [],
+      "protected_paths": [],
+      "relocatable_subfolders": []
+    },
+    {
+      "id": "docker-wsl-cache",
+      "name": "Docker & WSL2 Cache",
+      "category": "wsl_distro",
+      "process_match": [
+        { "exe": "Docker Desktop.exe" },
+        { "exe": "com.docker.backend.exe" }
+      ],
+      "roots": ["%LOCALAPPDATA%\\Docker\\wsl"],
+      "safe_paths": ["log"],
+      "review_paths": ["data", "disk", "distro"],
+      "protected_paths": [],
+      "relocatable_subfolders": []
+    }
+  ]
+}

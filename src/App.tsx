@@ -1,0 +1,498 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type {
+  ActiveTab,
+  CleanupResult,
+  QuarantineEntry,
+  RelocationPlan,
+  RelocationRequest,
+  RulesBundle,
+  ScanReport,
+} from "./types";
+import {
+  addCustomFolder,
+  executeRelocation,
+  exportDiagnosticLog,
+  getRulesBundle,
+  isTauriRuntime,
+  listQuarantine,
+  pickCustomFolder,
+  planRelocation,
+  previewOrRunCleanup,
+  refreshRules,
+  restoreQuarantineEntry,
+  scanSystem,
+} from "./lib/ipc";
+import { applyTheme, readStoredTheme, type ThemeMode } from "./lib/theme";
+import { DriveHeader } from "./components/DriveHeader";
+import { AgentScannerTab } from "./components/AgentScannerTab";
+import { CleanerQuarantineTab } from "./components/CleanerQuarantineTab";
+import { WslRelocatorTab } from "./components/WslRelocatorTab";
+import { SettingsRulesTab } from "./components/SettingsRulesTab";
+import { DryRunCleanupModal, RelocationPreviewModal } from "./components/DryRunModal";
+
+const NAV_ITEMS: { id: ActiveTab; label: string; group: "Workspace" | "System" }[] = [
+  { id: "scanner", label: "AI Agents & Radar", group: "Workspace" },
+  { id: "cleaner", label: "Cleaner & Quarantine", group: "Workspace" },
+  { id: "relocator", label: "WSL2 & Relocator", group: "Workspace" },
+  { id: "settings", label: "Settings & Rules", group: "System" },
+];
+
+export default function App() {
+  const [theme, setTheme] = useState<ThemeMode>(() => readStoredTheme());
+  const [activeTab, setActiveTab] = useState<ActiveTab>("scanner");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [report, setReport] = useState<ScanReport | null>(null);
+  const [rulesBundle, setRulesBundle] = useState<RulesBundle | null>(null);
+  const [quarantine, setQuarantine] = useState<QuarantineEntry[]>([]);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [scanning, setScanning] = useState(false);
+  const [addingFolder, setAddingFolder] = useState(false);
+  const [restoringId, setRestoringId] = useState<string | null>(null);
+  const [reclaimedSessionBytes, setReclaimedSessionBytes] = useState(0);
+  const [lastCleanupResult, setLastCleanupResult] = useState<CleanupResult | null>(null);
+  const [dryRunPreview, setDryRunPreview] = useState<CleanupResult | null>(null);
+  const [executingCleanup, setExecutingCleanup] = useState(false);
+  const [relocationPlan, setRelocationPlan] = useState<RelocationPlan | null>(null);
+  const [pendingRelocationReq, setPendingRelocationReq] = useState<RelocationRequest | null>(null);
+  const [executingRelocation, setExecutingRelocation] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  const notify = useCallback((msg: string) => {
+    setToast(msg);
+    setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 5000);
+  }, []);
+
+  useEffect(() => {
+    applyTheme(theme);
+  }, [theme]);
+
+  const runScan = useCallback(async () => {
+    setScanning(true);
+    try {
+      const [nextReport, nextQuarantine, bundle] = await Promise.all([
+        scanSystem(),
+        listQuarantine(),
+        getRulesBundle(),
+      ]);
+      setReport(nextReport);
+      setQuarantine(nextQuarantine);
+      setRulesBundle(bundle);
+      setSelectedIds(
+        new Set(nextReport.items.filter((i) => i.tier === "green").map((i) => i.id))
+      );
+    } catch (err) {
+      notify(`Scan failed: ${String(err)}`);
+    } finally {
+      setScanning(false);
+    }
+  }, [notify]);
+
+  useEffect(() => {
+    void runScan();
+  }, [runScan]);
+
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setActiveTab("scanner");
+        searchInputRef.current?.focus();
+      } else if (e.key === "Escape") {
+        setDryRunPreview(null);
+        setRelocationPlan(null);
+        setPendingRelocationReq(null);
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  const allItems = useMemo(() => {
+    if (!report) return [];
+    return report.items.filter((item) => !item.is_unknown_radar);
+  }, [report]);
+
+  const selectedItems = useMemo(
+    () =>
+      allItems.filter(
+        (item) => selectedIds.has(item.id) && item.tier !== "red" && !item.is_unknown_radar
+      ),
+    [allItems, selectedIds]
+  );
+
+  function toggleSelect(id: string) {
+    const item = allItems.find((entry) => entry.id === id);
+    if (!item || item.tier === "red" || item.is_unknown_radar) {
+      return;
+    }
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function selectAllGreen() {
+    if (!report) return;
+    setSelectedIds(new Set(report.items.filter((i) => i.tier === "green").map((i) => i.id)));
+  }
+
+  async function handleAddCustomFolder(manualPath?: string) {
+    setAddingFolder(true);
+    try {
+      const chosen = manualPath ?? (await pickCustomFolder());
+      if (!chosen) {
+        throw new Error("no-dialog");
+      }
+      const added = await addCustomFolder(chosen);
+      setReport((prev) =>
+        prev
+          ? {
+              ...prev,
+              items: [added, ...prev.items.filter((item) => item.id !== added.id)],
+              amber_reclaimable_bytes: prev.amber_reclaimable_bytes + added.size_bytes,
+              total_reclaimable_bytes: prev.total_reclaimable_bytes + added.size_bytes,
+            }
+          : prev
+      );
+      notify(`Tracking ${added.app_name}.`);
+    } catch (err) {
+      if (!manualPath && String(err).includes("no-dialog")) {
+        throw err;
+      }
+      notify(`Could not add folder: ${String(err)}`);
+    } finally {
+      setAddingFolder(false);
+    }
+  }
+
+  async function handleOpenDryRun() {
+    if (selectedItems.length === 0) return;
+    try {
+      const preview = await previewOrRunCleanup({
+        dry_run: true,
+        allow_amber: true,
+        targets: selectedItems.map((item) => ({
+          item_id: item.id,
+          app_name: item.app_name,
+          path: item.path,
+          mode:
+            item.reclaim_strategy === "pnpm_store_prune"
+              ? "pnpm_store_prune"
+              : item.tier === "green"
+                ? "direct_delete"
+                : "zstd_quarantine",
+          expected_bytes: item.size_bytes,
+        })),
+      });
+      setDryRunPreview(preview);
+    } catch (err) {
+      notify(`Dry-run preview failed: ${String(err)}`);
+    }
+  }
+
+  async function handleConfirmCleanup(allowAmber: boolean) {
+    if (selectedItems.length === 0) return;
+    setExecutingCleanup(true);
+    try {
+      const res = await previewOrRunCleanup({
+        dry_run: false,
+        allow_amber: allowAmber,
+        targets: selectedItems.map((item) => ({
+          item_id: item.id,
+          app_name: item.app_name,
+          path: item.path,
+          mode:
+            item.reclaim_strategy === "pnpm_store_prune"
+              ? "pnpm_store_prune"
+              : item.tier === "green"
+                ? "direct_delete"
+                : "zstd_quarantine",
+          expected_bytes: item.size_bytes,
+        })),
+      });
+      setLastCleanupResult(res);
+      setReclaimedSessionBytes((prev) => prev + res.total_reclaimed_bytes);
+      setDryRunPreview(null);
+      if (res.errors.length > 0) {
+        notify(res.errors[0]);
+      } else {
+        notify("Cleanup completed.");
+        await runScan();
+      }
+    } catch (err) {
+      notify(`Cleanup failed: ${String(err)}`);
+    } finally {
+      setExecutingCleanup(false);
+    }
+  }
+
+  async function handleRestoreQuarantine(id: string) {
+    setRestoringId(id);
+    try {
+      const restored = await restoreQuarantineEntry(id);
+      setQuarantine((prev) => prev.map((e) => (e.id === id ? restored : e)));
+      notify(`Restored ${restored.app_name}.`);
+    } catch (err) {
+      notify(`Restore failed: ${String(err)}`);
+    } finally {
+      setRestoringId(null);
+    }
+  }
+
+  async function handleRequestRelocationPlan(req: RelocationRequest) {
+    try {
+      const plan = await planRelocation(req);
+      setRelocationPlan(plan);
+      setPendingRelocationReq(req);
+    } catch (err) {
+      notify(`Relocation preview failed: ${String(err)}`);
+    }
+  }
+
+  async function handleConfirmRelocation(allowUnprotected: boolean) {
+    if (!pendingRelocationReq) return;
+    setExecutingRelocation(true);
+    try {
+      const res = await executeRelocation({
+        ...pendingRelocationReq,
+        allow_unprotected_destination: allowUnprotected,
+        dry_run: false,
+      });
+      setRelocationPlan(null);
+      setPendingRelocationReq(null);
+      if (res.error) {
+        notify(res.error);
+      } else {
+        setReclaimedSessionBytes((prev) => prev + res.reclaimed_bytes);
+        notify(res.warnings[0] ?? "Relocation completed.");
+        await runScan();
+      }
+    } catch (err) {
+      notify(`Relocation failed: ${String(err)}`);
+    } finally {
+      setExecutingRelocation(false);
+    }
+  }
+
+  const inTauri = isTauriRuntime();
+  const activeQuarantine = quarantine.filter((q) => !q.restored).length;
+
+  return (
+    <div className="flex min-h-screen flex-col bg-canvas text-ink">
+      <header className="flex h-14 items-center justify-between border-b border-line bg-canvas px-4">
+        <div className="flex items-center gap-6">
+          <div className="flex items-center gap-2 text-sm font-semibold tracking-wide text-ink">
+            <span className="inline-block h-3.5 w-3.5 rounded-sm bg-safe" />
+            <span>Unclog</span>
+          </div>
+
+          <nav className="flex items-center gap-1 overflow-x-auto text-sm lg:hidden">
+            {NAV_ITEMS.map((tab) => {
+              const active = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`rounded-md px-2.5 py-1.5 transition-colors ${
+                    active ? "bg-muted text-ink" : "text-mute hover:bg-hover hover:text-ink"
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </nav>
+        </div>
+
+        <div className="flex items-center gap-2 text-sm">
+          <div className="relative hidden sm:block">
+            <input
+              ref={searchInputRef}
+              type="text"
+              value={searchQuery}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                if (activeTab !== "scanner") setActiveTab("scanner");
+              }}
+              placeholder="Search items"
+              aria-label="Search detected items"
+              className="w-48 rounded-md border border-line bg-panel px-2.5 py-1.5 pr-14 text-sm text-ink placeholder:text-faint focus:border-mute focus:outline-none"
+            />
+            <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[11px] text-faint">
+              Ctrl K
+            </span>
+          </div>
+          {!inTauri && (
+            <span className="rounded bg-review-soft px-1.5 py-0.5 text-[11px] text-review">
+              Preview
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={() => setTheme((cur) => (cur === "dark" ? "light" : "dark"))}
+            className="rounded-md border border-line bg-panel px-2.5 py-1.5 text-sm text-ink hover:bg-hover"
+            aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+          >
+            {theme === "dark" ? "Light theme" : "Dark theme"}
+          </button>
+          <span className="hidden text-xs text-faint sm:inline">v0.1</span>
+        </div>
+      </header>
+
+      <div className="flex flex-1">
+        <aside className="hidden w-60 shrink-0 border-r border-line bg-canvas px-3 py-5 lg:block">
+          <div className="sticky top-5 space-y-6 text-sm">
+            {(["Workspace", "System"] as const).map((group) => (
+              <div key={group}>
+                <div className="mb-2 px-2 text-xs text-faint">{group}</div>
+                <div className="space-y-1">
+                  {NAV_ITEMS.filter((n) => n.group === group).map((item) => {
+                    const active = activeTab === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => setActiveTab(item.id)}
+                        className={`flex w-full items-center rounded-md px-2 py-1.5 text-left transition-colors ${
+                          active ? "bg-muted text-ink" : "text-mute hover:bg-hover hover:text-ink"
+                        }`}
+                      >
+                        {item.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+
+            <div className="border-t border-line px-2 pt-4 text-xs leading-6 text-mute">
+              <div>{selectedIds.size} selected</div>
+              <div>{activeQuarantine} in quarantine</div>
+              <div>
+                {(report?.wsl_distros.length ?? 0) === 1
+                  ? "1 WSL disk"
+                  : `${report?.wsl_distros.length ?? 0} WSL disks`}
+              </div>
+            </div>
+          </div>
+        </aside>
+
+        <div className="flex min-w-0 flex-1 flex-col">
+          <DriveHeader
+            drives={report?.drives ?? []}
+            scanning={scanning}
+            reclaimableBytes={report?.total_reclaimable_bytes ?? 0}
+            reclaimedSessionBytes={reclaimedSessionBytes}
+            singleDriveMode={report?.single_drive_mode ?? false}
+            scanDurationMs={report?.scan_duration_ms ?? null}
+            onScan={() => void runScan()}
+          />
+
+          <main className="mx-auto w-full max-w-5xl flex-1 px-6 py-6">
+            {report?.warnings && report.warnings.length > 0 && (
+              <div className="mb-4 rounded-md border border-line bg-review-soft px-3.5 py-2 text-sm text-review">
+                {report.warnings[0]}
+                {report.warnings.length > 1 ? ` (+${report.warnings.length - 1} more)` : ""}
+              </div>
+            )}
+            {activeTab === "scanner" && (
+              <AgentScannerTab
+                items={report?.items ?? []}
+                radarItems={report?.unknown_radar_items ?? []}
+                selectedIds={selectedIds}
+                searchQuery={searchQuery}
+                onSearchChange={setSearchQuery}
+                onToggleSelect={toggleSelect}
+                onSelectAllGreen={selectAllGreen}
+                onClearSelection={() => setSelectedIds(new Set())}
+                onAddCustomFolder={handleAddCustomFolder}
+                onOpenDryRun={() => void handleOpenDryRun()}
+                addingFolder={addingFolder}
+              />
+            )}
+
+            {activeTab === "cleaner" && (
+              <CleanerQuarantineTab
+                selectedItems={selectedItems}
+                quarantineEntries={quarantine}
+                lastCleanupResult={lastCleanupResult}
+                reclaimedSessionBytes={reclaimedSessionBytes}
+                restoringId={restoringId}
+                onOpenDryRun={() => void handleOpenDryRun()}
+                onRestoreEntry={handleRestoreQuarantine}
+              />
+            )}
+
+            {activeTab === "relocator" && (
+              <WslRelocatorTab
+                drives={report?.drives ?? []}
+                items={report?.items ?? []}
+                singleDriveMode={report?.single_drive_mode ?? false}
+                wslDistros={report?.wsl_distros ?? []}
+                onRequestPlan={handleRequestRelocationPlan}
+              />
+            )}
+
+            {activeTab === "settings" && (
+              <SettingsRulesTab
+                rulesBundle={rulesBundle}
+                rulesVersion={report?.rules_version ?? "2026.12.21-beta.1"}
+                onRefreshRules={refreshRules}
+                onExportDiagnostics={exportDiagnosticLog}
+              />
+            )}
+          </main>
+        </div>
+      </div>
+
+      <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-line bg-canvas px-4 py-2 text-xs text-mute">
+        <div>
+          Rules {report?.rules_version ?? "loading"} · Local only · Telemetry off
+        </div>
+        <div className="flex items-center gap-4">
+          <span>{activeQuarantine} in quarantine</span>
+          <a
+            href="https://github.com/nAItiklearn/unclog/issues"
+            target="_blank"
+            rel="noreferrer"
+            className="text-ink underline decoration-line underline-offset-4 hover:text-mute"
+          >
+            Report a changed path
+          </a>
+        </div>
+      </footer>
+
+      {toast && (
+        <div className="fixed bottom-10 right-5 z-50 max-w-md rounded-md border border-line bg-panel px-3.5 py-2 text-sm text-ink">
+          {toast}
+        </div>
+      )}
+
+      {dryRunPreview && (
+        <DryRunCleanupModal
+          result={dryRunPreview}
+          hasAmber={selectedItems.some((i) => i.tier === "amber")}
+          executing={executingCleanup}
+          onClose={() => setDryRunPreview(null)}
+          onConfirmExecute={handleConfirmCleanup}
+        />
+      )}
+
+      {relocationPlan && (
+        <RelocationPreviewModal
+          plan={relocationPlan}
+          executing={executingRelocation}
+          onClose={() => {
+            setRelocationPlan(null);
+            setPendingRelocationReq(null);
+          }}
+          onConfirmExecute={handleConfirmRelocation}
+        />
+      )}
+    </div>
+  );
+}

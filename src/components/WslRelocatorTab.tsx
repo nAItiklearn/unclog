@@ -1,0 +1,253 @@
+import { useState } from "react";
+import type { DetectedItem, DriveInfo, RelocationRequest, WslDistroInfo } from "../types";
+import { formatBytes } from "../lib/format";
+
+interface WslRelocatorTabProps {
+  drives: DriveInfo[];
+  items: DetectedItem[];
+  singleDriveMode: boolean;
+  wslDistros: WslDistroInfo[];
+  onRequestPlan: (request: RelocationRequest) => Promise<void>;
+}
+
+const TIER1_ENV_TARGETS = [
+  {
+    id: "ollama",
+    name: "Ollama Local Models",
+    envVar: "OLLAMA_MODELS",
+    defaultPath: "%USERPROFILE%\\.ollama\\models",
+    note: "Official environment variable move. No junctions.",
+  },
+  {
+    id: "cargo",
+    name: "Rust Cargo Home",
+    envVar: "CARGO_HOME",
+    defaultPath: "%USERPROFILE%\\.cargo",
+    note: "Moves crate registry and git checkouts natively.",
+  },
+  {
+    id: "huggingface",
+    name: "HuggingFace Hub Cache",
+    envVar: "HF_HOME",
+    defaultPath: "%USERPROFILE%\\.cache\\huggingface",
+    note: "Redirects multi-GB model caches through HF_HOME.",
+  },
+  {
+    id: "claude",
+    name: "Claude Code Config",
+    envVar: "CLAUDE_CONFIG_DIR",
+    defaultPath: "%USERPROFILE%\\.claude",
+    note: "Sensitive transcripts: check BitLocker before moving.",
+  },
+] as const;
+
+export function WslRelocatorTab({
+  drives,
+  items,
+  singleDriveMode,
+  wslDistros,
+  onRequestPlan,
+}: WslRelocatorTabProps) {
+  const secondaryDrives = drives.filter((d) => d.is_fixed && d.is_ntfs && !d.is_system_drive);
+  const [selectedDrive, setSelectedDrive] = useState<string>(
+    secondaryDrives[0]?.drive_letter ?? "D:"
+  );
+
+  const systemDrive = drives.find((d) => d.is_system_drive);
+  const activeDestDrive = secondaryDrives.find((d) => d.drive_letter === selectedDrive);
+  const showBitLockerWarning =
+    !singleDriveMode &&
+    systemDrive?.bitlocker_status === "encrypted" &&
+    activeDestDrive !== undefined &&
+    activeDestDrive.bitlocker_status !== "encrypted";
+
+  return (
+    <div className="space-y-6">
+      {showBitLockerWarning && (
+        <div className="rounded-md border border-line bg-review-soft px-4 py-3 text-sm text-review">
+          C: is encrypted while {activeDestDrive.drive_letter} is not confirmed encrypted. Moving
+          model and package caches is safer; confirm explicitly before relocating sensitive transcripts.
+        </div>
+      )}
+
+      <section className="rounded-md border border-line bg-panel">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-2.5 text-sm">
+          <span className="font-semibold text-ink">WSL2 virtual disks</span>
+          {!singleDriveMode && secondaryDrives.length > 0 && (
+            <div className="flex items-center gap-2">
+              <span className="text-mute">Destination</span>
+              <select
+                value={selectedDrive}
+                onChange={(e) => setSelectedDrive(e.target.value)}
+                className="rounded-md border border-line bg-canvas px-2 py-1 text-sm text-ink focus:border-mute focus:outline-none"
+              >
+                {secondaryDrives.map((d) => (
+                  <option key={d.drive_letter} value={d.drive_letter}>
+                    {d.drive_letter} ({formatBytes(d.free_bytes)} free, NTFS)
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+        </div>
+
+        <div className="divide-y divide-line">
+          {wslDistros.length === 0 ? (
+            <div className="px-4 py-6 text-sm text-mute">
+              No WSL2 distributions with ext4.vhdx were detected.
+            </div>
+          ) : (
+            wslDistros.map((distro) => (
+              <div
+                key={distro.name}
+                className="flex flex-wrap items-center justify-between gap-4 px-4 py-3 text-sm"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2">
+                    <span className="font-semibold text-ink">{distro.name}</span>
+                    <span className="rounded bg-muted px-1.5 py-0.5 text-xs text-mute">
+                      WSL {distro.version} · {distro.drive_letter}
+                    </span>
+                  </div>
+                  <div className="mt-1 truncate font-mono text-xs text-faint">{distro.vhdx_path}</div>
+                  <div className="mt-1 text-xs tabular-nums text-mute">
+                    {formatBytes(distro.current_size_bytes)} on disk, about{" "}
+                    <span className="text-safe">
+                      {formatBytes(distro.reclaimable_estimate_bytes)}
+                    </span>{" "}
+                    compactable
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onRequestPlan({
+                        kind: "wsl_compact",
+                        target_id: distro.name,
+                        env_var: null,
+                        distro_name: distro.name,
+                        destination_drive: null,
+                        allow_unprotected_destination: false,
+                        dry_run: true,
+                      })
+                    }
+                    className="rounded-md bg-safe px-3 py-1.5 text-sm font-medium text-accent-ink hover:opacity-90"
+                  >
+                    Compact VHDX
+                  </button>
+
+                  {!singleDriveMode && secondaryDrives.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onRequestPlan({
+                          kind: "wsl_move",
+                          target_id: distro.name,
+                          env_var: null,
+                          distro_name: distro.name,
+                          destination_drive: selectedDrive,
+                          allow_unprotected_destination: false,
+                          dry_run: true,
+                        })
+                      }
+                      className="rounded-md border border-line bg-canvas px-3 py-1.5 text-sm text-ink hover:bg-hover"
+                    >
+                      Move to {selectedDrive}
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      </section>
+
+      {singleDriveMode ? (
+        <section className="rounded-md border border-line bg-panel p-4 text-sm">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-semibold text-ink">Single-drive mode</span>
+            <span className="text-xs text-mute">Only C: detected</span>
+          </div>
+          <p className="mt-2 leading-relaxed text-mute">
+            No secondary fixed NTFS volume was found. Use WSL2 VHDX compaction above and 14-day
+            quarantine compression for cold transcripts.
+          </p>
+          <button
+            type="button"
+            onClick={() =>
+              onRequestPlan({
+                kind: "cold_compress",
+                target_id: "cold-transcripts",
+                env_var: null,
+                distro_name: null,
+                destination_drive: null,
+                allow_unprotected_destination: false,
+                dry_run: true,
+              })
+            }
+            className="mt-3 rounded-md border border-line bg-canvas px-3 py-1.5 text-ink hover:bg-hover"
+          >
+            Preview cold compression
+          </button>
+        </section>
+      ) : (
+        <section className="rounded-md border border-line bg-panel">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-2.5 text-sm">
+            <span className="font-semibold text-ink">Native environment-variable moves</span>
+            <span className="text-xs text-faint">Verified copy, rollback journal, no junctions</span>
+          </div>
+
+          <div className="divide-y divide-line">
+            {TIER1_ENV_TARGETS.map((target) => {
+              const liveBytes = items
+                .filter((item) => item.native_env_var === target.envVar)
+                .reduce((sum, item) => sum + item.size_bytes, 0);
+              return (
+                <div
+                  key={target.id}
+                  className="flex flex-wrap items-center justify-between gap-4 px-4 py-3 text-sm"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-semibold text-ink">{target.name}</span>
+                      <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-mute">
+                        {target.envVar}
+                      </span>
+                      <span className="tabular-nums text-xs text-safe">
+                        {liveBytes > 0 ? formatBytes(liveBytes) : "Not detected"}
+                      </span>
+                    </div>
+                    <div className="mt-1 font-mono text-xs text-faint">
+                      {target.defaultPath} → {selectedDrive}\UnclogData\{target.id}
+                    </div>
+                    <div className="mt-0.5 text-xs text-mute">{target.note}</div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onRequestPlan({
+                        kind: "native_env_var",
+                        target_id: target.id,
+                        env_var: target.envVar,
+                        distro_name: null,
+                        destination_drive: selectedDrive,
+                        allow_unprotected_destination: false,
+                        dry_run: true,
+                      })
+                    }
+                    className="rounded-md border border-line bg-canvas px-3 py-1.5 text-ink hover:bg-hover"
+                  >
+                    Preview move to {selectedDrive}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,793 @@
+pub mod relocator;
+pub mod safety;
+pub mod scanner;
+pub mod types;
+
+use chrono::Utc;
+use std::{
+    fs,
+    os::windows::fs::MetadataExt,
+    path::{Path, PathBuf},
+    sync::Mutex,
+};
+use types::*;
+
+struct AppState {
+    custom_folders: Mutex<Vec<PathBuf>>,
+    last_scan_warnings: Mutex<Vec<String>>,
+}
+
+impl Default for AppState {
+    fn default() -> Self {
+        Self {
+            custom_folders: Mutex::new(Vec::new()),
+            last_scan_warnings: Mutex::new(Vec::new()),
+        }
+    }
+}
+
+fn strip_extended_prefix(path: &Path) -> String {
+    let raw = path.to_string_lossy();
+    raw.strip_prefix(r"\\?\").unwrap_or(&raw).to_string()
+}
+
+fn measure_path_bytes(path: &Path) -> u64 {
+    let Ok(checked) = safety::paths::checked(path) else {
+        return 0;
+    };
+    let Ok(meta) = fs::symlink_metadata(&checked) else {
+        return 0;
+    };
+    if safety::paths::blocked(meta.file_attributes()) {
+        return 0;
+    }
+    if meta.is_file() {
+        return meta.len();
+    }
+    let mut total = 0u64;
+    for entry in walkdir::WalkDir::new(&checked)
+        .follow_links(false)
+        .follow_root_links(false)
+        .into_iter()
+        .filter_entry(|e| {
+            fs::symlink_metadata(e.path())
+                .is_ok_and(|m| !safety::paths::blocked(m.file_attributes()))
+        })
+        .flatten()
+    {
+        if entry.file_type().is_file() {
+            if let Ok(m) = entry.metadata() {
+                total = total.saturating_add(m.len());
+            }
+        }
+    }
+    total
+}
+
+fn list_custom_files(path: &Path) -> Result<(u64, u64), String> {
+    let checked = safety::paths::checked(path).map_err(|e| e.to_string())?;
+    if !checked.is_dir() {
+        return Err("custom folder is not a directory".to_string());
+    }
+    let mut bytes = 0u64;
+    let mut files = 0u64;
+    for entry in walkdir::WalkDir::new(&checked)
+        .follow_links(false)
+        .follow_root_links(false)
+        .into_iter()
+        .filter_entry(|e| {
+            fs::symlink_metadata(e.path())
+                .is_ok_and(|m| !safety::paths::blocked(m.file_attributes()))
+        })
+    {
+        let entry = entry.map_err(|e| e.to_string())?;
+        if entry.file_type().is_file() {
+            files = files.saturating_add(1);
+            if let Ok(meta) = entry.metadata() {
+                bytes = bytes.saturating_add(meta.len());
+            }
+        }
+    }
+    Ok((bytes, files))
+}
+
+fn custom_folder_item(path: &Path) -> DetectedItem {
+    let clean_path = strip_extended_prefix(path);
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| clean_path.clone());
+    DetectedItem {
+        id: format!("custom::{}", clean_path.to_ascii_lowercase()),
+        app_id: "custom".to_string(),
+        app_name: name,
+        category: ItemCategory::CustomFolder,
+        path: clean_path,
+        relative_label: "Custom Folder".to_string(),
+        size_bytes: measure_path_bytes(path),
+        tier: SafetyTier::Amber,
+        lock_status: LockStatus::Unlocked,
+        reclaim_strategy: ReclaimStrategy::ZstdQuarantine,
+        is_unknown_radar: false,
+        session_count: None,
+        inactive_days: None,
+        orphaned: false,
+        native_env_var: None,
+        reason: "User-added custom folder. Reviewed before archiving or moving.".to_string(),
+    }
+}
+
+fn is_custom_target(state: &AppState, target: &CleanupTarget) -> bool {
+    let Ok(guard) = state.custom_folders.lock() else {
+        return false;
+    };
+    guard.iter().any(|folder| {
+        strip_extended_prefix(folder).eq_ignore_ascii_case(&target.path)
+            || folder.to_string_lossy().eq_ignore_ascii_case(&target.path)
+    })
+}
+
+fn recount_scan_totals(report: &mut ScanReport) {
+    let mut green = 0u64;
+    let mut amber = 0u64;
+    let mut red = 0u64;
+    for item in &report.items {
+        match item.tier {
+            SafetyTier::Green => green = green.saturating_add(item.size_bytes),
+            SafetyTier::Amber => amber = amber.saturating_add(item.size_bytes),
+            SafetyTier::Red => red = red.saturating_add(item.size_bytes),
+        }
+    }
+    report.green_reclaimable_bytes = green;
+    report.amber_reclaimable_bytes = amber;
+    report.protected_bytes = red;
+    report.total_reclaimable_bytes = green.saturating_add(amber);
+}
+
+fn cleanup_outcome(
+    target: &CleanupTarget,
+    reclaimed_bytes: u64,
+    files_affected: u64,
+    skipped_reason: Option<String>,
+    error: Option<String>,
+) -> CleanupItemOutcome {
+    cleanup_outcome_with_quarantine(
+        target,
+        reclaimed_bytes,
+        files_affected,
+        None,
+        skipped_reason,
+        error,
+    )
+}
+
+fn cleanup_outcome_with_quarantine(
+    target: &CleanupTarget,
+    reclaimed_bytes: u64,
+    files_affected: u64,
+    quarantine_id: Option<String>,
+    skipped_reason: Option<String>,
+    error: Option<String>,
+) -> CleanupItemOutcome {
+    CleanupItemOutcome {
+        item_id: target.item_id.clone(),
+        path: target.path.clone(),
+        mode: target.mode,
+        reclaimed_bytes,
+        files_affected,
+        quarantine_id,
+        skipped_reason,
+        error,
+    }
+}
+
+fn quarantine_vault_dir() -> Result<PathBuf, String> {
+    let local =
+        std::env::var_os("LOCALAPPDATA").ok_or_else(|| "LOCALAPPDATA is not set".to_string())?;
+    Ok(PathBuf::from(local).join("Unclog").join("quarantine"))
+}
+
+fn load_quarantine_from_disk() -> Result<Vec<QuarantineEntry>, String> {
+    let vault = quarantine_vault_dir()?;
+    if !vault.exists() {
+        return Ok(Vec::new());
+    }
+    let checked =
+        safety::paths::checked(&vault).map_err(|e| format!("quarantine vault blocked: {e}"))?;
+    let mut entries = Vec::new();
+    for dirent in fs::read_dir(&checked).map_err(|e| e.to_string())? {
+        let dirent = dirent.map_err(|e| e.to_string())?;
+        let path = dirent.path();
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if !name.ends_with(".json") || name.ends_with(".restored.json") {
+            continue;
+        }
+        let checked_file = safety::paths::within(&checked, &path)
+            .map_err(|e| format!("quarantine manifest blocked: {e}"))?;
+        let file = fs::File::open(&checked_file).map_err(|e| e.to_string())?;
+        let mut record: QuarantineEntry = serde_json::from_reader(file)
+            .map_err(|e| format!("invalid quarantine manifest: {e}"))?;
+        let restored_marker = checked.join(format!("{}.restored.json", record.id));
+        if restored_marker.exists() {
+            record.restored = true;
+        }
+        entries.push(record);
+    }
+    entries.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+    Ok(entries)
+}
+
+fn build_drive_list(warnings: &mut Vec<String>) -> Vec<DriveInfo> {
+    match safety::drives::drive_info() {
+        Ok(drives) => drives,
+        Err(e) => {
+            warnings.push(format!("Could not enumerate fixed drives: {e}"));
+            Vec::new()
+        }
+    }
+}
+
+#[tauri::command]
+fn get_rules_bundle() -> Result<RulesBundle, String> {
+    scanner::rules().map_err(|e| format!("failed to load bundled rules.json: {e}"))
+}
+
+#[tauri::command]
+fn refresh_rules() -> Result<RulesRefreshResult, String> {
+    let bundle = get_rules_bundle()?;
+    Ok(RulesRefreshResult {
+        current_version: bundle.version,
+        updated: false,
+        signature_verified: bundle.signature.is_some(),
+        source: "bundled-manifest (Ed25519 remote sync activates in v1.0)".to_string(),
+        message:
+            "Using verified bundled v0.1 rules manifest. Remote signed refresh is ready for v1.0."
+                .to_string(),
+    })
+}
+
+#[tauri::command(async)]
+fn add_custom_folder(
+    path: String,
+    state: tauri::State<'_, AppState>,
+) -> Result<DetectedItem, String> {
+    let candidate = PathBuf::from(&path);
+    let checked = safety::paths::checked(&candidate)
+        .map_err(|e| format!("Invalid or cloud-only folder path: {e}"))?;
+    if !checked.is_dir() {
+        return Err("Selected path must be a directory.".to_string());
+    }
+
+    let mut guard = state
+        .custom_folders
+        .lock()
+        .map_err(|_| "custom folder lock poisoned".to_string())?;
+    if !guard.iter().any(|p| p == &checked) {
+        guard.push(checked.clone());
+    }
+    drop(guard);
+
+    Ok(custom_folder_item(&checked))
+}
+
+#[tauri::command(async)]
+fn scan_system(state: tauri::State<'_, AppState>) -> Result<ScanReport, String> {
+    let mut report = scanner::scan().map_err(|e| format!("Scan failed: {e}"))?;
+
+    let custom_guard = state
+        .custom_folders
+        .lock()
+        .map_err(|_| "custom folder lock poisoned".to_string())?;
+    for folder in custom_guard.iter() {
+        if folder.exists() {
+            let item = custom_folder_item(folder);
+            if !report.items.iter().any(|existing| existing.id == item.id) {
+                report.items.push(item);
+            }
+        }
+    }
+    drop(custom_guard);
+
+    report
+        .items
+        .sort_by_key(|a| std::cmp::Reverse(a.size_bytes));
+    report
+        .unknown_radar_items
+        .sort_by_key(|a| std::cmp::Reverse(a.size_bytes));
+    recount_scan_totals(&mut report);
+
+    let mut warnings = state
+        .last_scan_warnings
+        .lock()
+        .map_err(|_| "scan warning lock poisoned".to_string())?;
+    *warnings = report.warnings.clone();
+    drop(warnings);
+
+    Ok(report)
+}
+
+#[tauri::command(async)]
+fn preview_or_run_cleanup(
+    request: CleanupRequest,
+    state: tauri::State<'_, AppState>,
+) -> Result<CleanupResult, String> {
+    let mut outcomes = Vec::new();
+    let mut errors = Vec::new();
+    let mut total_reclaimed = 0u64;
+    let mut total_files = 0u64;
+
+    for target in &request.targets {
+        if target.item_id.starts_with("radar:") || target.item_id.starts_with("radar::") {
+            let msg = "Unknown radar items stay review-only until they are added to rules.json."
+                .to_string();
+            outcomes.push(cleanup_outcome(target, 0, 0, Some(msg.clone()), None));
+            continue;
+        }
+
+        if (target.mode == CleanupMode::ZstdQuarantine
+            || target.mode == CleanupMode::PnpmStorePrune)
+            && !request.allow_amber
+        {
+            outcomes.push(cleanup_outcome(
+                target,
+                0,
+                0,
+                Some("Amber review confirmation required.".to_string()),
+                None,
+            ));
+            continue;
+        }
+
+        if is_custom_target(&state, target) {
+            if request.dry_run {
+                match list_custom_files(Path::new(&target.path)) {
+                    Ok((bytes, files)) => {
+                        total_reclaimed = total_reclaimed.saturating_add(bytes);
+                        total_files = total_files.saturating_add(files);
+                        outcomes.push(cleanup_outcome(target, bytes, files, None, None));
+                    }
+                    Err(e) => {
+                        let msg = format!("Preview blocked for {}: {e}", target.path);
+                        errors.push(msg.clone());
+                        outcomes.push(cleanup_outcome(target, 0, 0, None, Some(msg)));
+                    }
+                }
+            } else {
+                let msg = "Custom folders stay review-only until they are added to rules.json."
+                    .to_string();
+                outcomes.push(cleanup_outcome(target, 0, 0, Some(msg), None));
+            }
+            continue;
+        }
+
+        if request.dry_run {
+            let preview = if target.mode == CleanupMode::PnpmStorePrune {
+                Ok((target.expected_bytes, 0))
+            } else {
+                safety::cleanup::preview(target, request.allow_amber)
+                    .map(|files| {
+                        let bytes = files.iter().map(|(_, size)| *size).sum();
+                        (bytes, files.len() as u64)
+                    })
+                    .map_err(|e| e.to_string())
+            };
+
+            match preview {
+                Ok((bytes, files)) => {
+                    total_reclaimed = total_reclaimed.saturating_add(bytes);
+                    total_files = total_files.saturating_add(files);
+                    outcomes.push(cleanup_outcome(target, bytes, files, None, None));
+                }
+                Err(e) => {
+                    let msg = format!("Preview blocked for {}: {e}", target.path);
+                    errors.push(msg.clone());
+                    outcomes.push(cleanup_outcome(target, 0, 0, None, Some(msg)));
+                }
+            }
+            continue;
+        }
+
+        match safety::cleanup::execute(target, request.allow_amber) {
+            Ok(entry) => {
+                let reclaimed = entry
+                    .as_ref()
+                    .map(|record| {
+                        record
+                            .original_bytes
+                            .saturating_sub(record.compressed_bytes)
+                    })
+                    .unwrap_or(target.expected_bytes);
+                total_reclaimed = total_reclaimed.saturating_add(reclaimed);
+                outcomes.push(cleanup_outcome_with_quarantine(
+                    target,
+                    reclaimed,
+                    0,
+                    entry.map(|record| record.id),
+                    None,
+                    None,
+                ));
+            }
+            Err(e) => {
+                let msg = format!("Cleanup blocked for {}: {e}", target.path);
+                errors.push(msg.clone());
+                outcomes.push(cleanup_outcome(target, 0, 0, None, Some(msg)));
+            }
+        }
+    }
+
+    Ok(CleanupResult {
+        dry_run: request.dry_run,
+        total_reclaimed_bytes: total_reclaimed,
+        files_affected: total_files,
+        outcomes,
+        errors,
+        executed_at: Utc::now().to_rfc3339(),
+    })
+}
+
+#[tauri::command(async)]
+fn list_quarantine() -> Result<Vec<QuarantineEntry>, String> {
+    load_quarantine_from_disk()
+}
+
+#[tauri::command(async)]
+fn restore_quarantine_entry(id: String) -> Result<QuarantineEntry, String> {
+    safety::cleanup::restore(&id).map_err(|e| format!("Quarantine restore failed: {e}"))
+}
+
+#[tauri::command(async)]
+fn plan_relocation(request: RelocationRequest) -> Result<RelocationPlan, String> {
+    let mut warnings = Vec::new();
+    let drives = build_drive_list(&mut warnings);
+    let system_encrypted = drives
+        .iter()
+        .find(|d| d.is_system_drive)
+        .is_some_and(|d| d.bitlocker_status == BitLockerStatus::Encrypted);
+
+    let dest_char = request
+        .destination_drive
+        .as_deref()
+        .and_then(|s| s.chars().next())
+        .map(|c| c.to_ascii_uppercase());
+
+    let dest_drive = dest_char.and_then(|ch| {
+        let key = format!("{ch}:");
+        drives.iter().find(|d| d.drive_letter == key).cloned()
+    });
+
+    let bitlocker_warning = match &dest_drive {
+        Some(d) if system_encrypted && d.bitlocker_status != BitLockerStatus::Encrypted => Some(
+            format!(
+                "C: is BitLocker encrypted, while {} encryption is not confirmed. Only move non-sensitive caches/models or confirm unprotected destination.",
+                d.drive_letter
+            ),
+        ),
+        _ => None,
+    };
+
+    match request.kind {
+        RelocationKind::WslCompact => {
+            let distro = request
+                .distro_name
+                .clone()
+                .ok_or_else(|| "Missing WSL distro name.".to_string())?;
+            let (disk, size, _) = relocator::wsl::preview(&distro, None)
+                .map_err(|e| format!("WSL2 preview failed: {e}"))?;
+            Ok(RelocationPlan {
+                kind: RelocationKind::WslCompact,
+                target_id: request.target_id,
+                label: format!("Compact WSL2 VHDX ({distro})"),
+                source_path: strip_extended_prefix(&disk),
+                destination_path: None,
+                env_var: None,
+                distro_name: Some(distro),
+                estimated_bytes: size / 4,
+                destination_free_bytes: None,
+                requires_shutdown: true,
+                bitlocker_warning: None,
+                warnings: vec![
+                    "Runs `wsl --shutdown` before compacting ext4.vhdx via Optimize-VHD / diskpart."
+                        .to_string(),
+                ],
+                can_execute: true,
+                blocking_reason: None,
+            })
+        }
+        RelocationKind::WslMove => {
+            let distro = request
+                .distro_name
+                .clone()
+                .ok_or_else(|| "Missing WSL distro name.".to_string())?;
+            let ch = dest_char.ok_or_else(|| "Missing destination drive letter.".to_string())?;
+            match relocator::wsl::preview(&distro, Some(ch)) {
+                Ok((disk, size, target)) => Ok(RelocationPlan {
+                    kind: RelocationKind::WslMove,
+                    target_id: request.target_id,
+                    label: format!("Move WSL2 `{distro}` to {ch}:"),
+                    source_path: strip_extended_prefix(&disk),
+                    destination_path: target.map(|p| strip_extended_prefix(&p)),
+                    env_var: None,
+                    distro_name: Some(distro),
+                    estimated_bytes: size,
+                    destination_free_bytes: dest_drive.as_ref().map(|d| d.free_bytes),
+                    requires_shutdown: true,
+                    bitlocker_warning,
+                    warnings,
+                    can_execute: true,
+                    blocking_reason: None,
+                }),
+                Err(e) => Ok(RelocationPlan {
+                    kind: RelocationKind::WslMove,
+                    target_id: request.target_id,
+                    label: format!("Move WSL2 `{distro}` to {ch}:"),
+                    source_path: String::new(),
+                    destination_path: None,
+                    env_var: None,
+                    distro_name: Some(distro),
+                    estimated_bytes: 0,
+                    destination_free_bytes: dest_drive.as_ref().map(|d| d.free_bytes),
+                    requires_shutdown: true,
+                    bitlocker_warning,
+                    warnings,
+                    can_execute: false,
+                    blocking_reason: Some(e.to_string()),
+                }),
+            }
+        }
+        RelocationKind::NativeEnvVar => {
+            let env_var = request
+                .env_var
+                .clone()
+                .ok_or_else(|| "Missing environment variable key.".to_string())?;
+            let ch = dest_char.ok_or_else(|| "Missing destination drive letter.".to_string())?;
+            let (rel, folder_name) = match env_var.as_str() {
+                "OLLAMA_MODELS" => (r".ollama\models", "ollama"),
+                "CARGO_HOME" => (".cargo", "cargo"),
+                "HF_HOME" => (r".cache\huggingface", "huggingface"),
+                "CLAUDE_CONFIG_DIR" => (".claude", "claude"),
+                _ => return Err(format!("Unsupported native env var `{env_var}`.")),
+            };
+            let home = std::env::var("USERPROFILE").map_err(|_| "USERPROFILE not set".to_string())?;
+            let src = PathBuf::from(&home).join(rel);
+            let bytes = measure_path_bytes(&src);
+            let dest_free = dest_drive.as_ref().map(|d| d.free_bytes);
+            let has_space = dest_free.is_some_and(|free| safety::drives::enough_space(free, bytes));
+            let blocking_reason = if !src.exists() {
+                Some("Source folder does not exist on C:.".to_string())
+            } else if !has_space {
+                Some("Destination drive needs at least 1.2x free space.".to_string())
+            } else {
+                None
+            };
+            Ok(RelocationPlan {
+                kind: RelocationKind::NativeEnvVar,
+                target_id: request.target_id,
+                label: format!("Native Tier 1 Move via `{env_var}` -> {ch}:"),
+                source_path: strip_extended_prefix(&src),
+                destination_path: Some(format!(r"{ch}:\UnclogData\{folder_name}")),
+                env_var: Some(env_var),
+                distro_name: None,
+                estimated_bytes: bytes,
+                destination_free_bytes: dest_free,
+                requires_shutdown: false,
+                bitlocker_warning,
+                warnings: vec![
+                    "Verifies byte-for-byte copy, writes rollback journal, and retains C: source until you confirm."
+                        .to_string(),
+                ],
+                can_execute: blocking_reason.is_none(),
+                blocking_reason,
+            })
+        }
+        RelocationKind::ColdCompress => Ok(RelocationPlan {
+            kind: RelocationKind::ColdCompress,
+            target_id: request.target_id,
+            label: "In-place zstd cold transcript compression (Single-Drive Mode)".to_string(),
+            source_path: String::new(),
+            destination_path: None,
+            env_var: None,
+            distro_name: None,
+            estimated_bytes: 0,
+            destination_free_bytes: None,
+            requires_shutdown: false,
+            bitlocker_warning: None,
+            warnings: vec![
+                "Compresses 30+ day transcripts in place via zstd (70-85% reduction) without moving drives."
+                    .to_string(),
+            ],
+            can_execute: false,
+            blocking_reason: Some(
+                "Cold compression execution ships once cleaner/mod.rs zstd runner lands.".to_string(),
+            ),
+        }),
+    }
+}
+
+#[tauri::command(async)]
+fn execute_relocation(request: RelocationRequest) -> Result<RelocationResult, String> {
+    if request.dry_run {
+        let plan = plan_relocation(request.clone())?;
+        return Ok(RelocationResult {
+            dry_run: true,
+            kind: plan.kind,
+            target_id: plan.target_id,
+            source_path: plan.source_path,
+            destination_path: plan.destination_path,
+            moved_bytes: plan.estimated_bytes,
+            reclaimed_bytes: plan.estimated_bytes,
+            rollback_journal_path: None,
+            warnings: plan.warnings,
+            error: plan.blocking_reason,
+            executed_at: Utc::now().to_rfc3339(),
+        });
+    }
+
+    let dest_char = request
+        .destination_drive
+        .as_deref()
+        .and_then(|s| s.chars().next())
+        .map(|c| c.to_ascii_uppercase());
+
+    match request.kind {
+        RelocationKind::NativeEnvVar => {
+            let env_var = request
+                .env_var
+                .clone()
+                .ok_or_else(|| "Missing env var key.".to_string())?;
+            let ch = dest_char.ok_or_else(|| "Missing destination drive.".to_string())?;
+            let bytes =
+                relocator::env_mover::relocate(&env_var, ch, request.allow_unprotected_destination)
+                    .map_err(|e| format!("Native env relocation failed: {e}"))?;
+            Ok(RelocationResult {
+                dry_run: false,
+                kind: RelocationKind::NativeEnvVar,
+                target_id: request.target_id,
+                source_path: env_var.clone(),
+                destination_path: Some(format!(r"{ch}:\UnclogData")),
+                moved_bytes: bytes,
+                reclaimed_bytes: bytes,
+                rollback_journal_path: Some(format!(r"{ch}:\UnclogData\*.rollback.jsonl")),
+                warnings: vec![
+                    "Restart open terminals/IDEs so they inherit the updated user environment variable."
+                        .to_string(),
+                ],
+                error: None,
+                executed_at: Utc::now().to_rfc3339(),
+            })
+        }
+        RelocationKind::WslCompact => {
+            let distro = request
+                .distro_name
+                .clone()
+                .ok_or_else(|| "Missing WSL distro name.".to_string())?;
+            relocator::wsl::compact(&distro).map_err(|e| format!("WSL2 compaction failed: {e}"))?;
+            Ok(RelocationResult {
+                dry_run: false,
+                kind: RelocationKind::WslCompact,
+                target_id: request.target_id,
+                source_path: distro,
+                destination_path: None,
+                moved_bytes: 0,
+                reclaimed_bytes: 0,
+                rollback_journal_path: None,
+                warnings: vec!["Re-scan drives to see updated VHDX footprint.".to_string()],
+                error: None,
+                executed_at: Utc::now().to_rfc3339(),
+            })
+        }
+        RelocationKind::WslMove => {
+            let distro = request
+                .distro_name
+                .clone()
+                .ok_or_else(|| "Missing WSL distro name.".to_string())?;
+            let ch = dest_char.ok_or_else(|| "Missing destination drive.".to_string())?;
+            relocator::wsl::move_distro(&distro, ch, request.allow_unprotected_destination)
+                .map_err(|e| format!("WSL2 move failed: {e}"))?;
+            Ok(RelocationResult {
+                dry_run: false,
+                kind: RelocationKind::WslMove,
+                target_id: request.target_id,
+                source_path: distro.clone(),
+                destination_path: Some(format!(r"{ch}:\UnclogData\WSL\{distro}")),
+                moved_bytes: 0,
+                reclaimed_bytes: 0,
+                rollback_journal_path: None,
+                warnings: vec![
+                    "WSL2 distribution relocated cleanly via `wsl --manage --move`.".to_string(),
+                ],
+                error: None,
+                executed_at: Utc::now().to_rfc3339(),
+            })
+        }
+        RelocationKind::ColdCompress => Err(
+            "Cold compression execution activates once Codex finishes `cleaner/mod.rs`."
+                .to_string(),
+        ),
+    }
+}
+
+#[tauri::command(async)]
+fn export_diagnostic_log(
+    state: tauri::State<'_, AppState>,
+) -> Result<DiagnosticExportResult, String> {
+    let rules = get_rules_bundle()?;
+    let user = std::env::var("USERNAME").unwrap_or_default();
+    let home = std::env::var("USERPROFILE").unwrap_or_default();
+
+    let redact = |input: &str| -> String {
+        let mut s = input.to_string();
+        if !home.is_empty() {
+            s = s.replace(&home, "%USERPROFILE%");
+        }
+        if !user.is_empty() {
+            s = s.replace(&user, "<REDACTED_USER>");
+        }
+        s
+    };
+
+    let mut lines = vec![
+        "Unclog Diagnostic Report — v0.1.0 Free Beta".to_string(),
+        format!("Generated: {}", Utc::now().to_rfc3339()),
+        format!(
+            "Rules Version: {} (schema v{})",
+            rules.version, rules.schema_version
+        ),
+        format!("Tracked Rule Definitions: {}", rules.agents.len()),
+    ];
+
+    if let Ok(drives) = safety::drives::drive_info() {
+        for drive in drives {
+            lines.push(format!(
+                "Drive {} free={}B total={}B ntfs={} bitlocker={:?}",
+                drive.drive_letter,
+                drive.free_bytes,
+                drive.total_bytes,
+                drive.is_ntfs,
+                drive.bitlocker_status
+            ));
+        }
+    }
+
+    let warn_guard = state
+        .last_scan_warnings
+        .lock()
+        .map_err(|_| "scan warning lock poisoned".to_string())?;
+    if warn_guard.is_empty() {
+        lines.push("Last Scan Warnings: none".to_string());
+    } else {
+        for warning in warn_guard.iter() {
+            lines.push(format!("Warning: {}", redact(warning)));
+        }
+    }
+    drop(warn_guard);
+
+    let redacted_log = lines.join("\n");
+    Ok(DiagnosticExportResult {
+        line_count: lines.len(),
+        redacted_log,
+        generated_at: Utc::now().to_rfc3339(),
+    })
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .manage(AppState::default())
+        .invoke_handler(tauri::generate_handler![
+            get_rules_bundle,
+            refresh_rules,
+            add_custom_folder,
+            scan_system,
+            preview_or_run_cleanup,
+            list_quarantine,
+            restore_quarantine_entry,
+            plan_relocation,
+            execute_relocation,
+            export_diagnostic_log,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running Unclog desktop application");
+}

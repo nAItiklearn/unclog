@@ -1,0 +1,212 @@
+use crate::safety::{drives, locks, paths};
+use std::{
+    collections::BTreeMap,
+    fs,
+    io::{self, Read, Write},
+    os::windows::fs::MetadataExt,
+    path::{Path, PathBuf},
+};
+use winreg::{
+    enums::{HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE, REG_SZ},
+    RegKey,
+};
+
+fn mapping(key: &str) -> io::Result<(&'static str, &'static str, &'static str)> {
+    match key {
+        "OLLAMA_MODELS" => Ok((".ollama/models", "ollama", "ollama.exe")),
+        "CARGO_HOME" => Ok((".cargo", "cargo", "cargo.exe")),
+        "HF_HOME" => Ok((".cache/huggingface", "huggingface", "hf.exe")),
+        "CLAUDE_CONFIG_DIR" => Ok((".claude", "claude", "claude.exe")),
+        _ => Err(io::ErrorKind::InvalidInput.into()),
+    }
+}
+
+type Inventory = BTreeMap<PathBuf, Option<u64>>;
+
+fn inventory(root: &Path) -> io::Result<Inventory> {
+    paths::checked(root)?;
+    let mut result = Inventory::new();
+    for entry in walkdir::WalkDir::new(root)
+        .follow_links(false)
+        .follow_root_links(false)
+        .min_depth(1)
+    {
+        let entry = entry?;
+        let meta = fs::symlink_metadata(entry.path())?;
+        if paths::blocked(meta.file_attributes()) || !(meta.is_file() || meta.is_dir()) {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        let rel = entry.path().strip_prefix(root).map_err(io::Error::other)?;
+        result.insert(rel.to_owned(), meta.is_file().then_some(meta.len()));
+    }
+    Ok(result)
+}
+
+fn verify(src: &Path, dest: &Path, files: &Inventory) -> io::Result<()> {
+    if &inventory(src)? != files || &inventory(dest)? != files {
+        return Err(io::Error::other("inventory changed"));
+    }
+    let mut a = vec![0; 65536];
+    let mut b = vec![0; 65536];
+    for (rel, size) in files {
+        if size.is_none() {
+            continue;
+        }
+        let mut original = fs::File::open(paths::within(src, &src.join(rel))?)?;
+        let mut copy = fs::File::open(paths::within(dest, &dest.join(rel))?)?;
+        loop {
+            let n = original.read(&mut a)?;
+            copy.read_exact(&mut b[..n])?;
+            if a[..n] != b[..n] || (n == 0 && copy.read(&mut b)? != 0) {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+            if n == 0 {
+                break;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn stage(src: &Path, dest: &Path, files: &Inventory) -> io::Result<()> {
+    fs::create_dir(dest)?;
+    for (rel, size) in files {
+        let target = dest.join(rel);
+        let parent = target.parent().ok_or(io::ErrorKind::InvalidInput)?;
+        if !paths::checked(parent)?.starts_with(paths::checked(dest)?) {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        if size.is_some() {
+            let mut input = fs::File::open(paths::within(src, &src.join(rel))?)?;
+            let mut out = fs::File::create_new(target)?;
+            io::copy(&mut input, &mut out)?;
+            out.set_modified(input.metadata()?.modified()?)?;
+            out.sync_all()?;
+        } else {
+            fs::create_dir(target)?
+        }
+    }
+    verify(src, dest, files)
+}
+
+/// Copy only from a default location. Retain the source as a rollback copy.
+/// Caller must present the encryption warning before allowing an unprotected target.
+pub fn relocate(key: &str, letter: char, allow_unprotected: bool) -> io::Result<u64> {
+    let (relative, name, exe) = mapping(key)?;
+    let home = PathBuf::from(std::env::var_os("USERPROFILE").ok_or(io::ErrorKind::NotFound)?);
+    let src = paths::within(&home, &home.join(relative))?;
+    if !src.is_dir() || !src.starts_with(r"\\?\C:\") || letter == 'C' {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let env = RegKey::predef(HKEY_CURRENT_USER)
+        .open_subkey_with_flags("Environment", KEY_READ | KEY_SET_VALUE)?;
+    let prior = match env.get_raw_value(key) {
+        Ok(v) if v.vtype == REG_SZ => Some(env.get_value::<String, _>(key)?),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+        _ => return Err(io::Error::other("unsupported environment value")),
+    };
+    for value in prior
+        .iter()
+        .map(PathBuf::from)
+        .chain(std::env::var_os(key).map(PathBuf::from))
+    {
+        if paths::checked(&value)? != src {
+            return Err(io::Error::other("custom location already configured"));
+        }
+    }
+    let drives = drives::drive_info()?;
+    let drive = drives
+        .iter()
+        .find(|d| d.drive_letter == format!("{letter}:") && d.is_ntfs)
+        .ok_or(io::ErrorKind::Unsupported)?;
+    if drive.bitlocker_status != crate::types::BitLockerStatus::Encrypted && !allow_unprotected {
+        return Err(io::Error::other("destination encryption unconfirmed"));
+    }
+    let processes = locks::snapshot();
+    if locks::blocker(&processes, exe, &[]).is_some()
+        || locks::blocker(&processes, "node.exe", &[name]).is_some()
+    {
+        return Err(io::Error::other("application running"));
+    }
+    let files = inventory(&src)?;
+    let bytes = files
+        .values()
+        .flatten()
+        .try_fold(0u64, |n, s| n.checked_add(*s))
+        .ok_or(io::ErrorKind::InvalidData)?;
+    if !drives::enough_space(drive.free_bytes, bytes) {
+        return Err(io::Error::other("insufficient space"));
+    }
+    locks::probe(&home, &src)?;
+    let base = PathBuf::from(format!(r"{letter}:\UnclogData"));
+    if !base.try_exists()? {
+        fs::create_dir(&base)?
+    }
+    let base = paths::checked(&base)?;
+    let dest = base.join(name);
+    if dest.try_exists()? {
+        return Err(io::ErrorKind::AlreadyExists.into());
+    }
+    let value = format!(r"{letter}:\UnclogData\{name}");
+    let mut journal = fs::File::create_new(base.join(format!("{name}.rollback.jsonl")))?;
+    writeln!(
+        journal,
+        "{}",
+        serde_json::json!({"key":key,"previous":prior,"source":src,"target":value,"bytes":bytes})
+    )?;
+    journal.sync_all()?;
+    stage(&src, &dest, &files)?;
+    let current = match env.get_value::<String, _>(key) {
+        Ok(v) => Some(v),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e),
+    };
+    if current != prior {
+        return Err(io::Error::other("environment changed during copy"));
+    }
+    env.set_value(key, &value)?;
+    Ok(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn whitelist() {
+        for key in [
+            "OLLAMA_MODELS",
+            "CARGO_HOME",
+            "HF_HOME",
+            "CLAUDE_CONFIG_DIR",
+        ] {
+            assert!(mapping(key).is_ok())
+        }
+        assert!(mapping("PATH").is_err());
+        assert!(mapping("../HF_HOME").is_err());
+    }
+    #[test]
+    fn copy_preserves_source_and_detects_same_length_corruption() -> io::Result<()> {
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join(".test-tmp");
+        fs::create_dir_all(&base)?;
+        let root = base.join(format!("copy-{}", std::process::id()));
+        fs::create_dir(&root)?;
+        let src = root.join("src");
+        let dest = root.join("dest");
+        fs::create_dir(&src)?;
+        fs::write(src.join("data"), b"abc")?;
+        fs::create_dir(src.join("empty"))?;
+        let files = inventory(&src)?;
+        stage(&src, &dest, &files)?;
+        assert!(dest.join("empty").is_dir());
+        assert!(stage(&src, &dest, &files).is_err());
+        fs::write(dest.join("data"), b"def")?;
+        assert!(verify(&src, &dest, &files).is_err());
+        assert_eq!(fs::read(src.join("data"))?, b"abc");
+        for dir in [src, dest] {
+            fs::remove_file(dir.join("data"))?;
+            fs::remove_dir(dir.join("empty"))?;
+            fs::remove_dir(dir)?;
+        }
+        fs::remove_dir(root)
+    }
+}

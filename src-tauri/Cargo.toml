@@ -26,9 +26,13 @@ zstd = "0.13"
 chrono = { version = "0.4", features = ["serde"] }
 windows-sys = { version = "0.60", features = [
   "Win32_Foundation",
+  "Win32_Security",
   "Win32_Storage_FileSystem",
+  "Win32_System_IO",
   "Win32_System_RestartManager",
+  "Wdk_Storage_FileSystem",
 ] }
+jwalk = "0.9.0"
 
 [profile.release]
 codegen-units = 1

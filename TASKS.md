@@ -72,3 +72,4 @@ Check off items (`- [x]`) only after running all verification commands in `AGENT
 - All `[Cursor]` Phase 0, Phase 1B desktop UI (`src/`), and marketing website (`web/`) builds pass `tsc --noEmit` + `vite build`.
 - Cursor Phase 1B IPC now executes cleanup through `safety::cleanup::execute` and restores quarantine through `safety::cleanup::restore`. Heavy Tauri commands are marked `#[tauri::command(async)]` so a live `C:` scan does not freeze the native window.
 - Native `cargo tauri dev` launched the real Unclog window, loaded live `C:` and `D:` drive stats with no Preview badge, completed a read-only `C:` scan, and opened Cleanup Dry Run Preview without deleting files.
+- Scanner now walks known `rules.json` targets first with a hardlink-aware NT directory listing, overlaps drive telemetry with the walk, skips noisy Unknown Radar folders, caps radar walk budgets, and reports unreadable entries as skipped counts. `jwalk` 0.9 is the fallback walker.

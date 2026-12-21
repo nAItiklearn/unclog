@@ -109,8 +109,15 @@ export function CleanerQuarantineTab({
               ({lastCleanupResult.files_affected.toLocaleString()} files)
             </span>
             {lastCleanupResult.errors.length > 0 && (
-              <div className="mt-1 text-review">{lastCleanupResult.errors[0]}</div>
+              <div className="mt-1 text-review">{lastCleanupResult.errors.join(" · ")}</div>
             )}
+            {lastCleanupResult.outcomes
+              .filter((outcome) => outcome.skipped_reason)
+              .map((outcome) => (
+                <div key={outcome.item_id} className="mt-1 text-review">
+                  {outcome.path}: {outcome.skipped_reason}
+                </div>
+              ))}
           </div>
         )}
       </section>

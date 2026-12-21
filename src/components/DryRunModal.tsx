@@ -70,6 +70,21 @@ export function DryRunCleanupModal({
             ))}
           </div>
 
+          {(result.errors.length > 0 || result.outcomes.some((o) => o.skipped_reason)) && (
+            <div className="rounded-md bg-review-soft px-3 py-2 text-xs text-review">
+              {result.errors.map((error) => (
+                <div key={error}>{error}</div>
+              ))}
+              {result.outcomes
+                .filter((outcome) => outcome.skipped_reason)
+                .map((outcome) => (
+                  <div key={outcome.item_id}>
+                    {outcome.path}: {outcome.skipped_reason}
+                  </div>
+                ))}
+            </div>
+          )}
+
           {hasAmber && (
             <button
               type="button"
@@ -126,7 +141,7 @@ export function RelocationPreviewModal({
   onConfirmExecute,
 }: RelocationPreviewModalProps) {
   const needsBitLockerAck = Boolean(plan.bitlocker_warning);
-  const [ackUnprotected, setAckUnprotected] = useState(!needsBitLockerAck);
+  const [ackUnprotected, setAckUnprotected] = useState(false);
 
   return (
     <div
@@ -209,8 +224,8 @@ export function RelocationPreviewModal({
           </button>
           <button
             type="button"
-            disabled={!plan.can_execute || executing || !ackUnprotected}
-            onClick={() => onConfirmExecute(ackUnprotected)}
+            disabled={!plan.can_execute || executing || (needsBitLockerAck && !ackUnprotected)}
+            onClick={() => onConfirmExecute(needsBitLockerAck && ackUnprotected)}
             className="rounded-md bg-accent px-3.5 py-1.5 font-medium text-accent-ink hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
           >
             {executing ? "Working…" : "Confirm and run"}

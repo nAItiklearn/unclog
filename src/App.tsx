@@ -21,6 +21,7 @@ import {
   refreshRules,
   restoreQuarantineEntry,
   scanSystem,
+  discardRelocationRollback,
 } from "./lib/ipc";
 import { applyTheme, readStoredTheme, type ThemeMode } from "./lib/theme";
 import { DriveHeader } from "./components/DriveHeader";
@@ -116,14 +117,25 @@ export default function App() {
   const selectedItems = useMemo(
     () =>
       allItems.filter(
-        (item) => selectedIds.has(item.id) && item.tier !== "red" && !item.is_unknown_radar
+        (item) =>
+          selectedIds.has(item.id) &&
+          item.tier !== "red" &&
+          !item.is_unknown_radar &&
+          item.category !== "custom_folder" &&
+          item.reclaim_strategy !== "protected"
       ),
     [allItems, selectedIds]
   );
 
   function toggleSelect(id: string) {
     const item = allItems.find((entry) => entry.id === id);
-    if (!item || item.tier === "red" || item.is_unknown_radar) {
+    if (
+      !item ||
+      item.tier === "red" ||
+      item.is_unknown_radar ||
+      item.category === "custom_folder" ||
+      item.reclaim_strategy === "protected"
+    ) {
       return;
     }
     setSelectedIds((prev) => {
@@ -216,12 +228,17 @@ export default function App() {
       setLastCleanupResult(res);
       setReclaimedSessionBytes((prev) => prev + res.total_reclaimed_bytes);
       setDryRunPreview(null);
-      if (res.errors.length > 0) {
-        notify(res.errors[0]);
+      const skipped = res.outcomes
+        .filter((outcome) => outcome.skipped_reason)
+        .map((outcome) => outcome.skipped_reason)
+        .filter((reason): reason is string => Boolean(reason));
+      const problems = [...res.errors, ...skipped];
+      if (problems.length > 0) {
+        notify(problems.join(" · "));
       } else {
         notify("Cleanup completed.");
-        await runScan();
       }
+      await runScan();
     } catch (err) {
       notify(`Cleanup failed: ${String(err)}`);
     } finally {
@@ -249,6 +266,21 @@ export default function App() {
       setPendingRelocationReq(req);
     } catch (err) {
       notify(`Relocation preview failed: ${String(err)}`);
+    }
+  }
+
+  async function handleDiscardRollback(envVar: string) {
+    const confirmed = window.confirm(
+      `Delete the C: rollback copy for ${envVar}? This cannot be undone.`
+    );
+    if (!confirmed) return;
+    try {
+      const reclaimed = await discardRelocationRollback(envVar);
+      setReclaimedSessionBytes((prev) => prev + reclaimed);
+      notify(`Removed C: rollback copy for ${envVar}.`);
+      await runScan();
+    } catch (err) {
+      notify(`Could not delete rollback copy: ${String(err)}`);
     }
   }
 
@@ -434,6 +466,7 @@ export default function App() {
                 singleDriveMode={report?.single_drive_mode ?? false}
                 wslDistros={report?.wsl_distros ?? []}
                 onRequestPlan={handleRequestRelocationPlan}
+                onDiscardRollback={handleDiscardRollback}
               />
             )}
 

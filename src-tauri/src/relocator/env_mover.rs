@@ -68,25 +68,55 @@ fn verify(src: &Path, dest: &Path, files: &Inventory) -> io::Result<()> {
     Ok(())
 }
 
-fn stage(src: &Path, dest: &Path, files: &Inventory) -> io::Result<()> {
-    fs::create_dir(dest)?;
-    for (rel, size) in files {
-        let target = dest.join(rel);
-        let parent = target.parent().ok_or(io::ErrorKind::InvalidInput)?;
-        if !paths::checked(parent)?.starts_with(paths::checked(dest)?) {
+fn remove_created_tree(root: &Path) -> io::Result<()> {
+    if !root.try_exists()? {
+        return Ok(());
+    }
+    let root = paths::checked(root)?;
+    let mut entries = walkdir::WalkDir::new(&root)
+        .follow_links(false)
+        .follow_root_links(false)
+        .into_iter()
+        .collect::<Result<Vec<_>, _>>()?;
+    entries.sort_by_key(|entry| std::cmp::Reverse(entry.depth()));
+    for entry in entries {
+        let path = entry.path();
+        if entry.file_type().is_file() {
+            fs::remove_file(path)?;
+        } else if entry.file_type().is_dir() {
+            fs::remove_dir(path)?;
+        } else {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
-        if size.is_some() {
-            let mut input = fs::File::open(paths::within(src, &src.join(rel))?)?;
-            let mut out = fs::File::create_new(target)?;
-            io::copy(&mut input, &mut out)?;
-            out.set_modified(input.metadata()?.modified()?)?;
-            out.sync_all()?;
-        } else {
-            fs::create_dir(target)?
-        }
     }
-    verify(src, dest, files)
+    Ok(())
+}
+
+fn stage(src: &Path, dest: &Path, files: &Inventory) -> io::Result<()> {
+    fs::create_dir(dest)?;
+    let staged = (|| {
+        for (rel, size) in files {
+            let target = dest.join(rel);
+            let parent = target.parent().ok_or(io::ErrorKind::InvalidInput)?;
+            if !paths::checked(parent)?.starts_with(paths::checked(dest)?) {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
+            if size.is_some() {
+                let mut input = fs::File::open(paths::within(src, &src.join(rel))?)?;
+                let mut out = fs::File::create_new(target)?;
+                io::copy(&mut input, &mut out)?;
+                out.set_modified(input.metadata()?.modified()?)?;
+                out.sync_all()?;
+            } else {
+                fs::create_dir(target)?
+            }
+        }
+        verify(src, dest, files)
+    })();
+    if staged.is_err() {
+        let _ = remove_created_tree(dest);
+    }
+    staged
 }
 
 /// Copy only from a default location. Retain the source as a rollback copy.
@@ -148,23 +178,74 @@ pub fn relocate(key: &str, letter: char, allow_unprotected: bool) -> io::Result<
         return Err(io::ErrorKind::AlreadyExists.into());
     }
     let value = format!(r"{letter}:\UnclogData\{name}");
-    let mut journal = fs::File::create_new(base.join(format!("{name}.rollback.jsonl")))?;
+    let journal_path = base.join(format!("{name}.rollback.jsonl"));
+    let mut journal = fs::File::create_new(&journal_path)?;
     writeln!(
         journal,
         "{}",
         serde_json::json!({"key":key,"previous":prior,"source":src,"target":value,"bytes":bytes})
     )?;
     journal.sync_all()?;
-    stage(&src, &dest, &files)?;
-    let current = match env.get_value::<String, _>(key) {
-        Ok(v) => Some(v),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
-        Err(e) => return Err(e),
-    };
-    if current != prior {
-        return Err(io::Error::other("environment changed during copy"));
+    drop(journal);
+    let finished = (|| {
+        stage(&src, &dest, &files)?;
+        let current = match env.get_value::<String, _>(key) {
+            Ok(v) => Some(v),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e),
+        };
+        if current != prior {
+            return Err(io::Error::other("environment changed during copy"));
+        }
+        env.set_value(key, &value)?;
+        Ok(bytes)
+    })();
+    if finished.is_err() {
+        let _ = remove_created_tree(&dest);
+        let _ = fs::remove_file(&journal_path);
     }
-    env.set_value(key, &value)?;
+    finished
+}
+
+/// Delete the retained C: source only after the destination copy is verified.
+pub fn discard_rollback(key: &str) -> io::Result<u64> {
+    let (relative, name, exe) = mapping(key)?;
+    let home = PathBuf::from(std::env::var_os("USERPROFILE").ok_or(io::ErrorKind::NotFound)?);
+    let src = paths::within(&home, &home.join(relative))?;
+    if !src.is_dir() || !src.starts_with(r"\\?\C:\") {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let env = RegKey::predef(HKEY_CURRENT_USER).open_subkey_with_flags("Environment", KEY_READ)?;
+    let current: String = env.get_value(key)?;
+    let dest = paths::checked(Path::new(&current))?;
+    if dest.starts_with(r"\\?\C:\") || !dest.starts_with(r"\\?\") {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    let letter = dest
+        .to_string_lossy()
+        .chars()
+        .nth(4)
+        .ok_or(io::ErrorKind::InvalidInput)?
+        .to_ascii_uppercase();
+    let expected = paths::checked(&PathBuf::from(format!(r"{letter}:\UnclogData\{name}")))?;
+    if !paths::same_path(&dest, &expected) {
+        return Err(io::Error::other("environment does not point at UnclogData"));
+    }
+    let processes = locks::snapshot();
+    if locks::blocker(&processes, exe, &[]).is_some()
+        || locks::blocker(&processes, "node.exe", &[name]).is_some()
+    {
+        return Err(io::Error::other("application running"));
+    }
+    let files = inventory(&src)?;
+    verify(&src, &dest, &files)?;
+    let bytes = files
+        .values()
+        .flatten()
+        .try_fold(0u64, |n, s| n.checked_add(*s))
+        .ok_or(io::ErrorKind::InvalidData)?;
+    locks::probe(&home, &src)?;
+    remove_created_tree(&src)?;
     Ok(bytes)
 }
 
@@ -199,14 +280,19 @@ mod tests {
         stage(&src, &dest, &files)?;
         assert!(dest.join("empty").is_dir());
         assert!(stage(&src, &dest, &files).is_err());
+        assert!(dest.exists());
         fs::write(dest.join("data"), b"def")?;
         assert!(verify(&src, &dest, &files).is_err());
         assert_eq!(fs::read(src.join("data"))?, b"abc");
-        for dir in [src, dest] {
-            fs::remove_file(dir.join("data"))?;
-            fs::remove_dir(dir.join("empty"))?;
-            fs::remove_dir(dir)?;
-        }
+        fs::remove_file(dest.join("data"))?;
+        fs::remove_dir(dest.join("empty"))?;
+        fs::remove_dir(&dest)?;
+        let broken = Inventory::from([(PathBuf::from("missing"), Some(3))]);
+        assert!(stage(&src, &dest, &broken).is_err());
+        assert!(!dest.exists());
+        fs::remove_file(src.join("data"))?;
+        fs::remove_dir(src.join("empty"))?;
+        fs::remove_dir(src)?;
         fs::remove_dir(root)
     }
 }

@@ -15,7 +15,7 @@ You are building **Unclog** for Naitik (`https://github.com/nAItiklearn/unclog`)
 ---
 
 ## 2. Mandatory Skills to Load & Apply
-Your local skill libraries are at `C:\Users\Lenovo\.codex\skills\` and `C:\Users\Lenovo\.agents\skills\`. Load and follow the relevant skill before coding each area:
+Your local skill libraries are at `%USERPROFILE%\.codex\skills\` and `%USERPROFILE%\.agents\skills\`. Load and follow the relevant skill before coding each area:
 
 - **For Rust / Systems / Backend (Codex):**
   - `rust-patterns`: idiomatic Rust, zero `unwrap()` in production code, explicit `thiserror` / `anyhow` error handling.

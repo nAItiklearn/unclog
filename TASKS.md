@@ -22,17 +22,17 @@ Check off items (`- [x]`) only after running all verification commands in `AGENT
 ---
 
 ## Phase 1A: Rust Systems Engines (Codex)
-- [ ] **[Codex]** Build `src-tauri/src/safety/paths.rs`: `\\?\` extended path normalization, path canonicalization, OneDrive cloud-file attribute guard (`FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS` / `OFFLINE`), and safe boundary validator + unit tests.
-- [ ] **[Codex]** Build `src-tauri/src/safety/locks.rs`: targeted lock checker using instant non-destructive rename test + Windows Restart Manager (`rstrtmgr.dll`) + `sysinfo` `process.cmd()` matching (never killing generic `node.exe`) + unit tests.
-- [ ] **[Codex]** Build `src-tauri/src/safety/drives.rs`: enumerate fixed drives (`C:`, `D:`, `E:`), free/total space, single-drive detection, and BitLocker status detection + unit tests.
-- [ ] **[Codex]** Build `src-tauri/src/scanner/mod.rs`: fast parallel `walkdir` / `jwalk` scanner with `follow_links(false)` that evaluates `rules/rules.json` AND runs the **Day 0 Auto Detected Apps Radar** (>250 MB unknown folders in `%USERPROFILE%\.*`, `%APPDATA%`, `%LOCALAPPDATA%`, `%USERPROFILE%\.local\share`) + unit tests on `D:\...\.test-tmp\`.
-- [ ] **[Codex]** Build `src-tauri/src/cleaner/mod.rs`:
+- [x] **[Codex]** Build `src-tauri/src/safety/paths.rs`: `\\?\` extended path normalization, path canonicalization, OneDrive cloud-file attribute guard (`FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS` / `OFFLINE`), and safe boundary validator + unit tests.
+- [x] **[Codex]** Build `src-tauri/src/safety/locks.rs`: targeted lock checker using instant non-destructive rename test + Windows Restart Manager (`rstrtmgr.dll`) + `sysinfo` `process.cmd()` matching (never killing generic `node.exe`) + unit tests.
+- [x] **[Codex]** Build `src-tauri/src/safety/drives.rs`: enumerate fixed drives (`C:`, `D:`, `E:`), free/total space, single-drive detection, and BitLocker status detection + unit tests.
+- [x] **[Codex]** Build `src-tauri/src/scanner/mod.rs`: fast parallel `walkdir` / `jwalk` scanner with `follow_links(false)` that evaluates `rules/rules.json` AND runs the **Day 0 Auto Detected Apps Radar** (>250 MB unknown folders in `%USERPROFILE%\.*`, `%APPDATA%`, `%LOCALAPPDATA%`, `%USERPROFILE%\.local\share`) + unit tests on `D:\...\.test-tmp\`.
+- [x] **[Codex]** Build cleanup in `src-tauri/src/safety/cleanup.rs` (the live cleaner; `cleaner/mod.rs` was not added):
   - Dry-run mode (returns exact byte count & file list without deleting).
   - Green direct delete with `\\?\` paths (bypasses Recycle Bin for real `C:` drop).
   - Amber 14-day `zstd` compressed Quarantine + 1-click Undo restore + manifest metadata.
   - Safe `pnpm store prune` runner + unit tests verifying delete, quarantine, and restore round-trip.
-- [ ] **[Codex]** Build `src-tauri/src/relocator/env_mover.rs`: Tier 1 Native Env Var relocator (`OLLAMA_MODELS`, `CARGO_HOME`, `HF_HOME`, `CLAUDE_CONFIG_DIR`) with preflight space check, safe copy + verify + User env var update + rollback journal + unit tests.
-- [ ] **[Codex]** Build `src-tauri/src/relocator/wsl.rs`: detect WSL2 `ext4.vhdx` paths/sizes, safe dry-run plan, 1-click VHDX compaction (`wsl --shutdown` + `Optimize-VHD` / `diskpart` fallback), and `wsl --manage <distro> --move` wrapper + unit tests for parsing/planning.
+- [x] **[Codex]** Build `src-tauri/src/relocator/env_mover.rs`: Tier 1 Native Env Var relocator (`OLLAMA_MODELS`, `CARGO_HOME`, `HF_HOME`, `CLAUDE_CONFIG_DIR`) with preflight space check, safe copy + verify + User env var update + rollback journal + unit tests.
+- [x] **[Codex]** Build `src-tauri/src/relocator/wsl.rs`: detect WSL2 `ext4.vhdx` paths/sizes, safe dry-run plan, 1-click VHDX compaction (`wsl --shutdown` + `Optimize-VHD` / `diskpart` fallback), and `wsl --manage <distro> --move` wrapper + unit tests for parsing/planning.
 
 ---
 
@@ -51,7 +51,7 @@ Check off items (`- [x]`) only after running all verification commands in `AGENT
 - [x] **[Codex]** Run `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test` and fix all warnings/failures.
 - [ ] **[Cursor]** Run `npx tsc --noEmit`, `npm run build`, and `cargo tauri build --debug` and verify full desktop app launches, scans `C:` read-only, and passes dry-run tests with zero panics.
 - [ ] **[Both]** Run `security-review` skill across all file deletion, env var, and WSL command paths.
-- [ ] **[Cursor]** Audit `git status` and push clean v0.1 Beta commit to `https://github.com/nAItiklearn/unclog`.
+- [x] **[Cursor]** Audit `git status` and push clean v0.1 Beta commit to `https://github.com/nAItiklearn/unclog`.
 
 ---
 
@@ -61,11 +61,14 @@ Check off items (`- [x]`) only after running all verification commands in `AGENT
 ## Handoff Notes for Cursor
 - Use `scanner::scan()` for the bundled ScanReport and merge custom folders separately. Keep unknown radar items review-only.
 - Cleanup lives in `safety::cleanup`. `lib.rs` now calls `preview`, `execute`, and `restore`. Quarantine entries are loaded from `%LOCALAPPDATA%\Unclog\quarantine\*.json`. Radar items and user-added custom folders stay review-only.
+- Native env relocation reports `reclaimed_bytes = 0` until `discard_relocation_rollback` deletes the retained C: copy after the same path guards.
+- Cleanup byte checks use the scanner hardlink-aware unique size. Restore compares canonicalized paths case-insensitively.
 - Removed the in-memory `quarantine_entries` mutex; list/restore read the on-disk vault.
 - Cargo uses sysinfo 0.37, winreg 0.56 and windows-sys 0.60. Put WinLibs x86_64 ahead of C:\MinGW on PATH.
 
 ## Handoff Notes for Codex
-- `rust-toolchain.toml` pins `stable-x86_64-pc-windows-gnu`, `src-tauri/.cargo/config.toml` sets `linker = "x86_64-w64-mingw32-gcc"` + `link-self-contained=yes` + `CC/AR`, and `Cargo.toml` uses `crate-type = ["rlib"]` (removing mobile `cdylib` avoids the Windows PE 65,535 export ordinal limit). All 18 Rust unit tests pass (`cargo test`).
+- `rust-toolchain.toml` pins `stable-x86_64-pc-windows-gnu`, `src-tauri/.cargo/config.toml` sets `linker = "x86_64-w64-mingw32-gcc"` + `link-self-contained=yes` + `CC/AR`, and `Cargo.toml` uses `crate-type = ["rlib"]` (removing mobile `cdylib` avoids the Windows PE 65,535 export ordinal limit). All 21 Rust unit tests pass (`cargo test`).
 - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test` now pass. The `drives.rs` `items_after_test_module` lint was fixed by moving `FixedDrive` / `fixed_drives()` above the test module.
 - All `[Cursor]` Phase 0, Phase 1B desktop UI (`src/`), and marketing website (`web/`) builds pass `tsc --noEmit` + `vite build`.
 - Cursor Phase 1B IPC now executes cleanup through `safety::cleanup::execute` and restores quarantine through `safety::cleanup::restore`. Heavy Tauri commands are marked `#[tauri::command(async)]` so a live `C:` scan does not freeze the native window.
+- Native `cargo tauri dev` launched the real Unclog window, loaded live `C:` and `D:` drive stats with no Preview badge, completed a read-only `C:` scan, and opened Cleanup Dry Run Preview without deleting files.

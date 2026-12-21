@@ -448,6 +448,13 @@ export async function planRelocation(request: RelocationRequest): Promise<Reloca
   return invoke<RelocationPlan>("plan_relocation", { request });
 }
 
+export async function discardRelocationRollback(envVar: string): Promise<number> {
+  if (!isTauriRuntime()) {
+    return 0;
+  }
+  return invoke<number>("discard_relocation_rollback", { envVar });
+}
+
 export async function executeRelocation(request: RelocationRequest): Promise<RelocationResult> {
   if (!isTauriRuntime()) {
     return {

@@ -58,6 +58,35 @@ pub fn within(root: &Path, path: &Path) -> io::Result<PathBuf> {
     Ok(target)
 }
 
+/// Canonicalize when the path or its parent exists, then compare case-insensitively.
+pub fn comparable_key(path: &Path) -> io::Result<String> {
+    let extended = extended(path)?;
+    let resolved = if extended.exists() {
+        fs::canonicalize(&extended)?
+    } else if let (Some(parent), Some(name)) = (extended.parent(), extended.file_name()) {
+        if parent.exists() {
+            fs::canonicalize(parent)?.join(name)
+        } else {
+            extended
+        }
+    } else {
+        extended
+    };
+    Ok(resolved
+        .to_string_lossy()
+        .trim_start_matches(r"\\?\")
+        .replace('/', "\\")
+        .trim_end_matches('\\')
+        .to_ascii_lowercase())
+}
+
+pub fn same_path(left: &Path, right: &Path) -> bool {
+    match (comparable_key(left), comparable_key(right)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

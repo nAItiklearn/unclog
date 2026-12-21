@@ -75,7 +75,14 @@ export function AgentScannerTab({
 
   const selectedBytes = useMemo(() => {
     return items
-      .filter((i) => selectedIds.has(i.id) && i.tier !== "red" && !i.is_unknown_radar)
+      .filter(
+        (i) =>
+          selectedIds.has(i.id) &&
+          i.tier !== "red" &&
+          !i.is_unknown_radar &&
+          i.category !== "custom_folder" &&
+          i.reclaim_strategy !== "protected"
+      )
       .reduce((acc, i) => acc + i.size_bytes, 0);
   }, [items, selectedIds]);
 
@@ -224,7 +231,10 @@ export function AgentScannerTab({
 
             <div className="divide-y divide-line">
               {group.rows.map((item) => {
-                const selectable = item.tier !== "red";
+                const selectable =
+                  item.tier !== "red" &&
+                  item.category !== "custom_folder" &&
+                  item.reclaim_strategy !== "protected";
                 const checked = selectedIds.has(item.id);
                 const lockNote =
                   item.lock_status.state === "process_running"

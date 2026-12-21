@@ -14,8 +14,8 @@ use windows_sys::Win32::Storage::FileSystem::{
     GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
 };
 
-fn review(bytes: u64, matched: bool) -> bool {
-    matched || bytes > 250 * 1024 * 1024
+fn review(bytes: u64, _matched: bool) -> bool {
+    bytes > 250 * 1024 * 1024
 }
 
 fn signature(name: &str) -> bool {
@@ -91,6 +91,11 @@ fn footprint(path: &Path, seen: &Seen) -> io::Result<(u64, bool)> {
     Ok((bytes, matched))
 }
 
+pub(crate) fn unique_bytes(path: &Path) -> io::Result<u64> {
+    let seen = Seen::default();
+    Ok(footprint(path, &seen)?.0)
+}
+
 /// Roots are paired with a dot-directories-only flag. Known paths are expanded app roots.
 pub fn radar(roots: &[(&Path, bool)], known: &[PathBuf]) -> io::Result<Vec<(PathBuf, u64)>> {
     let known = known
@@ -159,7 +164,8 @@ mod tests {
     fn radar_threshold_and_signatures() {
         assert!(!review(250 * 1024 * 1024, false));
         assert!(review(250 * 1024 * 1024 + 1, false));
-        assert!(review(1, true));
+        assert!(!review(1, true));
+        assert!(!review(250 * 1024 * 1024, true));
         for name in ["GPUCache", "debug.JSONL", "s.vscdb", "MODELS", "model.gguf"] {
             assert!(signature(name))
         }
@@ -180,8 +186,10 @@ mod tests {
         let known = root.join(".known");
         fs::create_dir(&known)?;
         fs::create_dir(known.join("logs"))?;
+        let seen = Seen::default();
+        assert_eq!(footprint(&app, &seen)?.0, 3);
         let rows = radar(&[(&root, true)], std::slice::from_ref(&known))?;
-        assert_eq!(rows, vec![(paths::checked(&app)?, 3)]);
+        assert!(rows.is_empty());
         fs::remove_file(file)?;
         fs::remove_file(link)?;
         fs::remove_dir(app)?;

@@ -64,33 +64,6 @@ fn measure_path_bytes(path: &Path) -> u64 {
     total
 }
 
-fn list_custom_files(path: &Path) -> Result<(u64, u64), String> {
-    let checked = safety::paths::checked(path).map_err(|e| e.to_string())?;
-    if !checked.is_dir() {
-        return Err("custom folder is not a directory".to_string());
-    }
-    let mut bytes = 0u64;
-    let mut files = 0u64;
-    for entry in walkdir::WalkDir::new(&checked)
-        .follow_links(false)
-        .follow_root_links(false)
-        .into_iter()
-        .filter_entry(|e| {
-            fs::symlink_metadata(e.path())
-                .is_ok_and(|m| !safety::paths::blocked(m.file_attributes()))
-        })
-    {
-        let entry = entry.map_err(|e| e.to_string())?;
-        if entry.file_type().is_file() {
-            files = files.saturating_add(1);
-            if let Ok(meta) = entry.metadata() {
-                bytes = bytes.saturating_add(meta.len());
-            }
-        }
-    }
-    Ok((bytes, files))
-}
-
 fn custom_folder_item(path: &Path) -> DetectedItem {
     let clean_path = strip_extended_prefix(path);
     let name = path
@@ -107,13 +80,14 @@ fn custom_folder_item(path: &Path) -> DetectedItem {
         size_bytes: measure_path_bytes(path),
         tier: SafetyTier::Amber,
         lock_status: LockStatus::Unlocked,
-        reclaim_strategy: ReclaimStrategy::ZstdQuarantine,
+        reclaim_strategy: ReclaimStrategy::Protected,
         is_unknown_radar: false,
         session_count: None,
         inactive_days: None,
         orphaned: false,
         native_env_var: None,
-        reason: "User-added custom folder. Reviewed before archiving or moving.".to_string(),
+        reason: "User-added custom folder. Review only until it is added to rules.json."
+            .to_string(),
     }
 }
 
@@ -132,6 +106,10 @@ fn recount_scan_totals(report: &mut ScanReport) {
     let mut amber = 0u64;
     let mut red = 0u64;
     for item in &report.items {
+        if item.reclaim_strategy == ReclaimStrategy::Protected {
+            red = red.saturating_add(item.size_bytes);
+            continue;
+        }
         match item.tier {
             SafetyTier::Green => green = green.saturating_add(item.size_bytes),
             SafetyTier::Amber => amber = amber.saturating_add(item.size_bytes),
@@ -274,6 +252,7 @@ fn add_custom_folder(
 
 #[tauri::command(async)]
 fn scan_system(state: tauri::State<'_, AppState>) -> Result<ScanReport, String> {
+    let _ = safety::cleanup::purge_expired();
     let mut report = scanner::scan().map_err(|e| format!("Scan failed: {e}"))?;
 
     let custom_guard = state
@@ -305,6 +284,7 @@ fn scan_system(state: tauri::State<'_, AppState>) -> Result<ScanReport, String> 
     *warnings = report.warnings.clone();
     drop(warnings);
 
+    safety::cleanup::remember_scan(report.clone());
     Ok(report)
 }
 
@@ -341,24 +321,9 @@ fn preview_or_run_cleanup(
         }
 
         if is_custom_target(&state, target) {
-            if request.dry_run {
-                match list_custom_files(Path::new(&target.path)) {
-                    Ok((bytes, files)) => {
-                        total_reclaimed = total_reclaimed.saturating_add(bytes);
-                        total_files = total_files.saturating_add(files);
-                        outcomes.push(cleanup_outcome(target, bytes, files, None, None));
-                    }
-                    Err(e) => {
-                        let msg = format!("Preview blocked for {}: {e}", target.path);
-                        errors.push(msg.clone());
-                        outcomes.push(cleanup_outcome(target, 0, 0, None, Some(msg)));
-                    }
-                }
-            } else {
-                let msg = "Custom folders stay review-only until they are added to rules.json."
-                    .to_string();
-                outcomes.push(cleanup_outcome(target, 0, 0, Some(msg), None));
-            }
+            let msg =
+                "Custom folders stay review-only until they are added to rules.json.".to_string();
+            outcomes.push(cleanup_outcome(target, 0, 0, Some(msg), None));
             continue;
         }
 
@@ -368,7 +333,8 @@ fn preview_or_run_cleanup(
             } else {
                 safety::cleanup::preview(target, request.allow_amber)
                     .map(|files| {
-                        let bytes = files.iter().map(|(_, size)| *size).sum();
+                        let bytes = scanner::unique_bytes(Path::new(&target.path))
+                            .unwrap_or_else(|_| files.iter().map(|(_, size)| *size).sum());
                         (bytes, files.len() as u64)
                     })
                     .map_err(|e| e.to_string())
@@ -389,6 +355,13 @@ fn preview_or_run_cleanup(
             continue;
         }
 
+        let preview_files = if target.mode == CleanupMode::PnpmStorePrune {
+            0
+        } else {
+            safety::cleanup::preview(target, request.allow_amber)
+                .map(|files| files.len() as u64)
+                .unwrap_or(0)
+        };
         match safety::cleanup::execute(target, request.allow_amber) {
             Ok(entry) => {
                 let reclaimed = entry
@@ -400,10 +373,11 @@ fn preview_or_run_cleanup(
                     })
                     .unwrap_or(target.expected_bytes);
                 total_reclaimed = total_reclaimed.saturating_add(reclaimed);
+                total_files = total_files.saturating_add(preview_files);
                 outcomes.push(cleanup_outcome_with_quarantine(
                     target,
                     reclaimed,
-                    0,
+                    preview_files,
                     entry.map(|record| record.id),
                     None,
                     None,
@@ -429,6 +403,7 @@ fn preview_or_run_cleanup(
 
 #[tauri::command(async)]
 fn list_quarantine() -> Result<Vec<QuarantineEntry>, String> {
+    let _ = safety::cleanup::purge_expired();
     load_quarantine_from_disk()
 }
 
@@ -458,12 +433,17 @@ fn plan_relocation(request: RelocationRequest) -> Result<RelocationPlan, String>
     });
 
     let bitlocker_warning = match &dest_drive {
-        Some(d) if system_encrypted && d.bitlocker_status != BitLockerStatus::Encrypted => Some(
+        Some(d) if d.bitlocker_status != BitLockerStatus::Encrypted => Some(if system_encrypted {
             format!(
                 "C: is BitLocker encrypted, while {} encryption is not confirmed. Only move non-sensitive caches/models or confirm unprotected destination.",
                 d.drive_letter
-            ),
-        ),
+            )
+        } else {
+            format!(
+                "{} encryption is not confirmed. Confirm the unprotected destination before relocating.",
+                d.drive_letter
+            )
+        }),
         _ => None,
     };
 
@@ -606,6 +586,12 @@ fn plan_relocation(request: RelocationRequest) -> Result<RelocationPlan, String>
 }
 
 #[tauri::command(async)]
+fn discard_relocation_rollback(env_var: String) -> Result<u64, String> {
+    relocator::env_mover::discard_rollback(&env_var)
+        .map_err(|e| format!("Rollback copy deletion failed: {e}"))
+}
+
+#[tauri::command(async)]
 fn execute_relocation(request: RelocationRequest) -> Result<RelocationResult, String> {
     if request.dry_run {
         let plan = plan_relocation(request.clone())?;
@@ -616,7 +602,11 @@ fn execute_relocation(request: RelocationRequest) -> Result<RelocationResult, St
             source_path: plan.source_path,
             destination_path: plan.destination_path,
             moved_bytes: plan.estimated_bytes,
-            reclaimed_bytes: plan.estimated_bytes,
+            reclaimed_bytes: if plan.kind == RelocationKind::NativeEnvVar {
+                0
+            } else {
+                plan.estimated_bytes
+            },
             rollback_journal_path: None,
             warnings: plan.warnings,
             error: plan.blocking_reason,
@@ -647,10 +637,10 @@ fn execute_relocation(request: RelocationRequest) -> Result<RelocationResult, St
                 source_path: env_var.clone(),
                 destination_path: Some(format!(r"{ch}:\UnclogData")),
                 moved_bytes: bytes,
-                reclaimed_bytes: bytes,
+                reclaimed_bytes: 0,
                 rollback_journal_path: Some(format!(r"{ch}:\UnclogData\*.rollback.jsonl")),
                 warnings: vec![
-                    "Restart open terminals/IDEs so they inherit the updated user environment variable."
+                    "C: rollback copy retained. Confirm deletion separately to reclaim space. Restart open terminals/IDEs so they inherit the updated user environment variable."
                         .to_string(),
                 ],
                 error: None,
@@ -786,6 +776,7 @@ pub fn run() {
             restore_quarantine_entry,
             plan_relocation,
             execute_relocation,
+            discard_relocation_rollback,
             export_diagnostic_log,
         ])
         .run(tauri::generate_context!())

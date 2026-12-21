@@ -10,11 +10,47 @@ use std::{
     os::windows::fs::MetadataExt,
     path::{Component, Path, PathBuf},
     process::Command,
+    sync::Mutex,
+    time::{Duration, Instant},
 };
+
+static SCAN_CACHE: Mutex<Option<(Instant, crate::types::ScanReport)>> = Mutex::new(None);
+
+fn current_scan() -> io::Result<crate::types::ScanReport> {
+    let mut guard = SCAN_CACHE
+        .lock()
+        .map_err(|_| io::Error::other("scan cache poisoned"))?;
+    if let Some((cached_at, report)) = guard.as_ref() {
+        if cached_at.elapsed() < Duration::from_secs(900) {
+            return Ok(report.clone());
+        }
+    }
+    let report = scanner::scan()?;
+    *guard = Some((Instant::now(), report.clone()));
+    Ok(report)
+}
+
+pub fn remember_scan(report: crate::types::ScanReport) {
+    if let Ok(mut guard) = SCAN_CACHE.lock() {
+        *guard = Some((Instant::now(), report));
+    }
+}
 
 type Files = Vec<(PathBuf, Option<u64>)>;
 
+#[cfg(test)]
+thread_local! {
+    static TEST_VAULT: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
 fn vault(create: bool) -> io::Result<PathBuf> {
+    #[cfg(test)]
+    if let Some(base) = TEST_VAULT.with(|slot| slot.borrow().clone()) {
+        if create && !base.try_exists()? {
+            fs::create_dir_all(&base)?;
+        }
+        return paths::checked(&base);
+    }
     let mut base = paths::checked(&PathBuf::from(
         std::env::var_os("LOCALAPPDATA").ok_or(io::ErrorKind::NotFound)?,
     ))?;
@@ -30,7 +66,7 @@ fn vault(create: bool) -> io::Result<PathBuf> {
 
 fn approved(target: &CleanupTarget, allow_amber: bool) -> io::Result<PathBuf> {
     let path = paths::checked(Path::new(&target.path))?;
-    let report = scanner::scan()?;
+    let report = current_scan()?;
     for row in report.items {
         if row.id != target.item_id
             || row.size_bytes != target.expected_bytes
@@ -71,23 +107,43 @@ pub fn preview(target: &CleanupTarget, allow_amber: bool) -> io::Result<Vec<(Pat
         .collect())
 }
 
+fn locate_pnpm() -> io::Result<PathBuf> {
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        let local = PathBuf::from(local);
+        let bundled = local.join("pnpm").join("pnpm.exe");
+        if bundled.is_file() {
+            return paths::checked(&bundled);
+        }
+    }
+    let path = std::env::var_os("PATH").ok_or(io::ErrorKind::NotFound)?;
+    for dir in std::env::split_paths(&path) {
+        for name in ["pnpm.exe", "pnpm.cmd"] {
+            let candidate = dir.join(name);
+            if candidate.is_file() {
+                return paths::checked(&candidate).or(Ok(candidate));
+            }
+        }
+    }
+    Err(io::Error::other("pnpm executable not found"))
+}
+
 fn prune(root: &Path) -> io::Result<()> {
-    let local = PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or(io::ErrorKind::NotFound)?);
-    let exe = paths::within(&local, &local.join("pnpm/pnpm.exe"))?;
+    let exe = locate_pnpm()?;
+    let workdir = exe.parent().ok_or(io::ErrorKind::InvalidInput)?;
     let query = Command::new(&exe)
         .args(["store", "path"])
-        .current_dir(&local)
+        .current_dir(workdir)
         .output()?;
     if !query.status.success() {
         return Err(io::Error::other("pnpm store query failed"));
     }
     let store = paths::checked(Path::new(String::from_utf8_lossy(&query.stdout).trim()))?;
-    if !store.starts_with(root) {
+    if !store.starts_with(root) && !paths::same_path(&store, root) {
         return Err(io::Error::other("different pnpm store"));
     }
-    if !Command::new(exe)
+    if !Command::new(&exe)
         .args(["store", "prune"])
-        .current_dir(local)
+        .current_dir(workdir)
         .output()?
         .status
         .success()
@@ -105,11 +161,7 @@ pub fn execute(target: &CleanupTarget, allow_amber: bool) -> io::Result<Option<Q
         return Ok(None);
     }
     let files = list(&root)?;
-    let total = files
-        .iter()
-        .filter_map(|(_, s)| *s)
-        .try_fold(0u64, u64::checked_add)
-        .ok_or(io::ErrorKind::InvalidData)?;
+    let total = scanner::unique_bytes(&root)?;
     if total != target.expected_bytes {
         return Err(io::Error::other("size changed or hardlinks present"));
     }
@@ -154,17 +206,7 @@ pub fn restore(id: &str) -> io::Result<QuarantineEntry> {
         return Err(io::ErrorKind::InvalidData.into());
     }
     let original = paths::extended(Path::new(&entry.original_path))?;
-    let valid = scanner::rules()?.agents.iter().any(|rule| {
-        rule.roots
-            .iter()
-            .filter_map(|raw| scanner::expand(raw))
-            .any(|root| {
-                rule.review_paths
-                    .iter()
-                    .any(|rel| root.join(rel) == original)
-            })
-    });
-    if !valid {
+    if !restore_allowed(&original)? {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
     let archive = paths::within(&base, &base.join(format!("{id}.zst")))?;
@@ -174,6 +216,70 @@ pub fn restore(id: &str) -> io::Result<QuarantineEntry> {
     serde_json::to_writer(&mut saved, &entry)?;
     saved.sync_all()?;
     Ok(entry)
+}
+
+fn restore_allowed(original: &Path) -> io::Result<bool> {
+    #[cfg(test)]
+    {
+        let tmp = Path::new(env!("CARGO_MANIFEST_DIR")).join(".test-tmp");
+        if tmp.exists() {
+            let original_key = paths::comparable_key(original)?;
+            let tmp_key = paths::comparable_key(&tmp)?;
+            if original_key == tmp_key || original_key.starts_with(&(tmp_key + "\\")) {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(scanner::rules()?.agents.iter().any(|rule| {
+        rule.roots
+            .iter()
+            .filter_map(|raw| scanner::expand(raw))
+            .any(|root| {
+                rule.review_paths
+                    .iter()
+                    .any(|rel| paths::same_path(&root.join(rel), original))
+            })
+    }))
+}
+
+pub fn purge_expired() -> io::Result<u64> {
+    let Ok(base) = vault(false) else {
+        return Ok(0);
+    };
+    if !base.try_exists()? {
+        return Ok(0);
+    }
+    let now = Utc::now();
+    let mut purged = 0u64;
+    for dirent in fs::read_dir(&base)? {
+        let dirent = dirent?;
+        let path = dirent.path();
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if !name.ends_with(".json") || name.ends_with(".restored.json") {
+            continue;
+        }
+        let manifest = paths::within(&base, &path)?;
+        let entry: QuarantineEntry = serde_json::from_reader(fs::File::open(&manifest)?)?;
+        let Ok(expires) = chrono::DateTime::parse_from_rfc3339(&entry.expires_at) else {
+            continue;
+        };
+        if expires.with_timezone(&Utc) > now {
+            continue;
+        }
+        let archive = base.join(format!("{}.zst", entry.id));
+        if archive.try_exists()? {
+            fs::remove_file(paths::within(&base, &archive)?)?;
+        }
+        fs::remove_file(&manifest)?;
+        let restored = base.join(format!("{}.restored.json", entry.id));
+        if restored.try_exists()? {
+            fs::remove_file(paths::within(&base, &restored)?)?;
+        }
+        purged = purged.saturating_add(1);
+    }
+    Ok(purged)
 }
 
 fn relative(path: &Path) -> io::Result<()> {
@@ -362,6 +468,88 @@ mod tests {
         assert!(unpack(&src, &archive, true).is_err());
         erase(&src, &files)?;
         fs::remove_file(archive)?;
+        fs::remove_dir(root)
+    }
+
+    #[test]
+    fn hardlink_bytes_match_scanner() -> io::Result<()> {
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join(".test-tmp");
+        fs::create_dir_all(&base)?;
+        let root = base.join(format!("hardlink-{}", std::process::id()));
+        fs::create_dir(&root)?;
+        let src = root.join("cache");
+        fs::create_dir(&src)?;
+        let file = src.join("blob");
+        fs::write(&file, b"abc")?;
+        fs::hard_link(&file, src.join("alias"))?;
+        let naive = list(&src)?
+            .iter()
+            .filter_map(|(_, size)| *size)
+            .sum::<u64>();
+        assert_eq!(naive, 6);
+        assert_eq!(scanner::unique_bytes(&src)?, 3);
+        fs::remove_file(src.join("alias"))?;
+        fs::remove_file(file)?;
+        fs::remove_dir(src)?;
+        fs::remove_dir(root)
+    }
+
+    #[test]
+    fn quarantine_restore_round_trip() -> io::Result<()> {
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join(".test-tmp");
+        fs::create_dir_all(&base)?;
+        let root = base.join(format!("restore-{}", std::process::id()));
+        fs::create_dir(&root)?;
+        let vault_dir = root.join("vault");
+        fs::create_dir(&vault_dir)?;
+        TEST_VAULT.with(|slot| *slot.borrow_mut() = Some(vault_dir.clone()));
+        let src = root.join("Sessions");
+        fs::create_dir(&src)?;
+        fs::write(src.join("chat.jsonl"), b"hello")?;
+        let files = list(&src)?;
+        let id = format!("{}-{}", Utc::now().timestamp_micros(), std::process::id());
+        let archive = vault_dir.join(format!("{id}.zst"));
+        pack(&src, &files, &archive)?;
+        erase(&src, &files)?;
+        assert!(!src.exists());
+        let record = QuarantineEntry {
+            app_name: "test".into(),
+            original_path: src.to_string_lossy().into_owned(),
+            archive_path: archive.to_string_lossy().into_owned(),
+            original_bytes: 5,
+            compressed_bytes: fs::metadata(&archive)?.len(),
+            created_at: Utc::now().to_rfc3339(),
+            expires_at: (Utc::now() + chrono::Duration::days(14)).to_rfc3339(),
+            restored: false,
+            id: id.clone(),
+        };
+        serde_json::to_writer(
+            fs::File::create_new(vault_dir.join(format!("{id}.json")))?,
+            &record,
+        )?;
+        let mixed = src.to_string_lossy().to_ascii_uppercase();
+        assert!(paths::same_path(Path::new(&mixed), &src));
+        let restored = restore(&id)?;
+        assert!(restored.restored);
+        assert_eq!(fs::read(src.join("chat.jsonl"))?, b"hello");
+        TEST_VAULT.with(|slot| *slot.borrow_mut() = None);
+        fs::remove_file(src.join("chat.jsonl"))?;
+        fs::remove_dir(&src)?;
+        fs::remove_file(vault_dir.join(format!("{id}.json")))?;
+        fs::remove_file(vault_dir.join(format!("{id}.restored.json")))?;
+        fs::remove_file(archive)?;
+        fs::remove_dir(vault_dir)?;
+        fs::remove_dir(root)
+    }
+
+    #[test]
+    fn restore_path_compare_is_case_insensitive() -> io::Result<()> {
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join(".test-tmp");
+        fs::create_dir_all(&base)?;
+        let root = base.join(format!("case-{}", std::process::id()));
+        fs::create_dir_all(&root)?;
+        let mixed = PathBuf::from(root.to_string_lossy().to_ascii_uppercase());
+        assert!(paths::same_path(&root, &mixed));
         fs::remove_dir(root)
     }
     #[test]

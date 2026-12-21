@@ -8,6 +8,7 @@ interface WslRelocatorTabProps {
   singleDriveMode: boolean;
   wslDistros: WslDistroInfo[];
   onRequestPlan: (request: RelocationRequest) => Promise<void>;
+  onDiscardRollback: (envVar: string) => Promise<void>;
 }
 
 const TIER1_ENV_TARGETS = [
@@ -47,6 +48,7 @@ export function WslRelocatorTab({
   singleDriveMode,
   wslDistros,
   onRequestPlan,
+  onDiscardRollback,
 }: WslRelocatorTabProps) {
   const secondaryDrives = drives.filter((d) => d.is_fixed && d.is_ntfs && !d.is_system_drive);
   const [selectedDrive, setSelectedDrive] = useState<string>(
@@ -111,11 +113,18 @@ export function WslRelocatorTab({
                   </div>
                   <div className="mt-1 truncate font-mono text-xs text-faint">{distro.vhdx_path}</div>
                   <div className="mt-1 text-xs tabular-nums text-mute">
-                    {formatBytes(distro.current_size_bytes)} on disk, about{" "}
-                    <span className="text-safe">
-                      {formatBytes(distro.reclaimable_estimate_bytes)}
-                    </span>{" "}
-                    compactable
+                    {formatBytes(distro.current_size_bytes)} on disk
+                    {distro.reclaimable_estimate_bytes > 0 ? (
+                      <>
+                        , about{" "}
+                        <span className="text-safe">
+                          {formatBytes(distro.reclaimable_estimate_bytes)}
+                        </span>{" "}
+                        compactable
+                      </>
+                    ) : (
+                      <span> · compactable estimate unknown</span>
+                    )}
                   </div>
                 </div>
 
@@ -225,23 +234,32 @@ export function WslRelocatorTab({
                     <div className="mt-0.5 text-xs text-mute">{target.note}</div>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onRequestPlan({
-                        kind: "native_env_var",
-                        target_id: target.id,
-                        env_var: target.envVar,
-                        distro_name: null,
-                        destination_drive: selectedDrive,
-                        allow_unprotected_destination: false,
-                        dry_run: true,
-                      })
-                    }
-                    className="rounded-md border border-line bg-canvas px-3 py-1.5 text-ink hover:bg-hover"
-                  >
-                    Preview move to {selectedDrive}
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onRequestPlan({
+                          kind: "native_env_var",
+                          target_id: target.id,
+                          env_var: target.envVar,
+                          distro_name: null,
+                          destination_drive: selectedDrive,
+                          allow_unprotected_destination: false,
+                          dry_run: true,
+                        })
+                      }
+                      className="rounded-md border border-line bg-canvas px-3 py-1.5 text-ink hover:bg-hover"
+                    >
+                      Preview move to {selectedDrive}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void onDiscardRollback(target.envVar)}
+                      className="rounded-md border border-line bg-canvas px-3 py-1.5 text-ink hover:bg-hover"
+                    >
+                      Delete C: rollback copy
+                    </button>
+                  </div>
                 </div>
               );
             })}

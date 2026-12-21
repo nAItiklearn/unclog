@@ -61,7 +61,7 @@ export function PricingSection({ xray }: { xray: boolean }) {
 
             <div className="mt-8 flex flex-wrap gap-3">
               <a
-                href="https://github.com/nAItiklearn/unclog/releases"
+                href="https://github.com/nAItiklearn/unclog/releases/latest"
                 target="_blank"
                 rel="noreferrer"
                 className={`inline-flex flex-1 items-center justify-center gap-2 rounded-md px-4 py-2.5 text-sm font-semibold transition active:translate-y-px ${

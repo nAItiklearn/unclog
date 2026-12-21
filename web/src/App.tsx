@@ -85,7 +85,7 @@ export default function App() {
               Pricing
             </a>
             <a
-              href="https://github.com/nAItiklearn/unclog/releases"
+              href="https://github.com/nAItiklearn/unclog/releases/latest"
               target="_blank"
               rel="noreferrer"
               className={`rounded-md px-3 py-1.5 font-semibold transition active:translate-y-px ${
@@ -125,7 +125,7 @@ export default function App() {
 
             <div className="flex flex-wrap gap-3 lg:col-span-4 lg:justify-end">
               <a
-                href="https://github.com/nAItiklearn/unclog/releases"
+                href="https://github.com/nAItiklearn/unclog/releases/latest"
                 target="_blank"
                 rel="noreferrer"
                 className={`inline-flex items-center gap-2 rounded-md px-5 py-3 text-sm font-semibold transition active:translate-y-px ${

@@ -295,6 +295,66 @@ fn index_cursor(conn: &Connection, indexed: &mut u32, warnings: &mut Vec<String>
     }
 }
 
+fn index_vscode(conn: &Connection, indexed: &mut u32, warnings: &mut Vec<String>) {
+    let Some(root) = env_path("APPDATA", r"Code\User\workspaceStorage") else {
+        return;
+    };
+    if !root.exists() {
+        warnings.push("VS Code workspaceStorage missing".to_string());
+        return;
+    }
+    let before = *indexed;
+    for entry in fs::read_dir(&root).into_iter().flatten().flatten() {
+        let db = entry.path().join("state.vscdb");
+        if !db.exists() {
+            continue;
+        }
+        let Ok(src) = Connection::open_with_flags(&db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        else {
+            continue;
+        };
+        let mut body = String::new();
+        for key in [
+            "interactive.sessions",
+            "memento/interactive-session",
+            "workbench.panel.chat",
+            "chat.ChatSessionStore.index",
+        ] {
+            if let Ok(value) = src.query_row(
+                "SELECT value FROM ItemTable WHERE key = ?1",
+                params![key],
+                |row| row.get::<_, String>(0),
+            ) {
+                if let Ok(json) = serde_json::from_str::<Value>(&value) {
+                    extract_json_text(&json, &mut body);
+                } else {
+                    body.push_str(&value);
+                }
+            }
+        }
+        if body.trim().is_empty() {
+            continue;
+        }
+        let id = format!("VSCode::{}", display_path(&db));
+        if insert_session(
+            conn,
+            &id,
+            "VS Code / Copilot",
+            &display_path(&db),
+            "VS Code workspace session",
+            &secrets::scrub(&body),
+            &mtime(&db),
+        )
+        .is_ok()
+        {
+            *indexed += 1;
+        }
+    }
+    if *indexed == before {
+        warnings.push("VS Code session text was empty or unreadable".to_string());
+    }
+}
+
 fn index_gemini(conn: &Connection, indexed: &mut u32, warnings: &mut Vec<String>) {
     let Some(path) = env_path(
         "USERPROFILE",
@@ -363,6 +423,7 @@ pub fn rebuild_index() -> Result<SessionIndexReport, String> {
     }
     index_opencode(&conn, &mut indexed, &mut warnings);
     index_cursor(&conn, &mut indexed, &mut warnings);
+    index_vscode(&conn, &mut indexed, &mut warnings);
     index_gemini(&conn, &mut indexed, &mut warnings);
     if let Some(root) = env_path("APPDATA", r"Windsurf\User\workspaceStorage") {
         if !root.exists() || fs::read_dir(&root).map(|d| d.count()).unwrap_or(0) == 0 {
@@ -377,6 +438,7 @@ pub fn rebuild_index() -> Result<SessionIndexReport, String> {
             "Claude Code".into(),
             "OpenCode".into(),
             "Cursor".into(),
+            "VS Code / Copilot".into(),
             "Gemini CLI / Antigravity".into(),
         ],
         warnings,

@@ -9,6 +9,10 @@ interface WslRelocatorTabProps {
   wslDistros: WslDistroInfo[];
   onRequestPlan: (request: RelocationRequest) => Promise<void>;
   onDiscardRollback: (envVar: string) => Promise<void>;
+  wslConfigText: string | null;
+  wslRamText: string | null;
+  onReadWslConfig: () => Promise<void>;
+  onReadWslRam: () => Promise<void>;
 }
 
 const TIER1_ENV_TARGETS = [
@@ -49,6 +53,10 @@ export function WslRelocatorTab({
   wslDistros,
   onRequestPlan,
   onDiscardRollback,
+  wslConfigText,
+  wslRamText,
+  onReadWslConfig,
+  onReadWslRam,
 }: WslRelocatorTabProps) {
   const secondaryDrives = drives.filter((d) => d.is_fixed && d.is_ntfs && !d.is_system_drive);
   const [selectedDrive, setSelectedDrive] = useState<string>(
@@ -266,6 +274,42 @@ export function WslRelocatorTab({
           </div>
         </section>
       )}
+
+      <section className="rounded-md border border-line bg-panel px-3.5 py-3">
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <div className="text-sm font-medium text-ink">WSL RAM</div>
+            <div className="text-xs text-mute">Live vmmemWSL memory readout. No WSL commands are run.</div>
+          </div>
+          <button
+            type="button"
+            onClick={() => void onReadWslRam()}
+            className="rounded-md border border-line bg-canvas px-3 py-1.5 text-sm text-ink hover:bg-hover"
+          >
+            Read WSL RAM
+          </button>
+        </div>
+        {wslRamText && <div className="mt-3 text-sm text-mute">{wslRamText}</div>}
+      </section>
+
+      <section className="rounded-md border border-line bg-panel px-3.5 py-3">
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <div className="text-sm font-medium text-ink">.wslconfig</div>
+            <div className="text-xs text-mute">Read-only view of the local WSL config file.</div>
+          </div>
+          <button
+            type="button"
+            onClick={() => void onReadWslConfig()}
+            className="rounded-md border border-line bg-canvas px-3 py-1.5 text-sm text-ink hover:bg-hover"
+          >
+            Read .wslconfig
+          </button>
+        </div>
+        {wslConfigText && (
+          <pre className="mt-3 whitespace-pre-wrap text-xs text-mute">{wslConfigText}</pre>
+        )}
+      </section>
     </div>
   );
 }

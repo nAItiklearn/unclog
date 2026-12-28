@@ -16,11 +16,11 @@ Unclog is completely free, every feature unlocked, fully local, and fully open s
 - [x] 1. Secret and Key Leak Shield across all AI configs
 - [x] 2. Hidden Token Tax X Ray and MCP profiles
 - [x] 3. Cross Agent Handoff and unified local session search
-- [ ] 4. 5 Hour Quota Burn Radar and runaway loop alerts
-- [ ] 5. Agent Time Machine snapshots and restore
-- [ ] 6. Parallel Agent Worktree Studio
-- [ ] 7. Unified Rules, Skills and Ignore Sync
-- [ ] 8. Disk Reclaim upgrades, WSL2 manager, drive relocation, and native NTFS LZX compression
+- [x] 4. 5 Hour Quota Burn Radar and runaway loop alerts
+- [x] 5. Agent Time Machine snapshots and restore
+- [x] 6. Parallel Agent Worktree Studio
+- [x] 7. Unified Rules, Skills and Ignore Sync
+- [x] 8. Disk Reclaim upgrades, WSL2 manager, drive relocation, and native NTFS LZX compression
 
 ### Live verification log
 - Dec 28, 2026 14:47 IST: `cargo tauri dev` launched the native Unclog window. Live `C:` scan reported 13.2 GB reclaimable. Compared with real folders: `C:\Users\Lenovo\.codex\sessions` 297.7 MB, `C:\Users\Lenovo\.codex\.tmp` 63.4 MB, VS Code `CachedExtensionVSIXs` about 1.92 GB. OpenCode snapshot scanner size 8.22 GB vs recursive 8,414.9 MB is consistent with hardlink-aware unique size.
@@ -31,6 +31,16 @@ Unclog is completely free, every feature unlocked, fully local, and fully open s
 - Token Tax live IPC: Cursor/OpenCode/VS Code/Gemini `unityMCP`, Codex `node_repl` enabled and `cua_repl` disabled, `AGENTS.md` 5889 bytes estimated as 1473 tokens. Missing `.cursorignore`, `.claudeignore`, `.geminiignore` matched the real project folder. Saved profile `Lean Coding` to `D:\UnclogData\mcp-profiles.json`. Preview apply listed the three enabled servers and changed no configs. Apply/rollback passed on a disposable copy under `D:\unclog\.test-tmp\mcp-profile`. Real MCP config rewrite is waiting for user confirmation.
 - Session index live IPC: 335 sessions written to `D:\UnclogData\sessions.sqlite`. Search for `scanner` returned real Codex rollout files that exist on disk. Handoff brief used the latest Antigravity summary and real `git status` / `git diff --stat` from `D:\unclog`. Windsurf workspaceStorage is empty on this laptop. Gemini CLI `%USERPROFILE%\.gemini\tmp\*\chats` is missing; Antigravity summaries were used instead.
 - Rechecked after features 2 and 3: `cargo clippy --all-targets -- -D warnings`, `cargo test` (34 passed), `npx tsc --noEmit`, `npm run build`.
+- Quota Radar live IPC at 15:26 IST: 0 events and 0 estimated tokens in the last 5 hours. Independent mtime check: latest Codex JSONL `C:\Users\Lenovo\.codex\sessions\2026\12\27\rollout-2026-12-27T16-16-48-01a2b71c-33e4-7911-821c-bdece094a48c.jsonl` last wrote 2026-12-28 03:34:55 IST; latest Claude JSONL 2026-12-26 02:25:51 IST; latest Cursor `state.vscdb` 2026-12-21 17:53:21 IST. Missing ignore files matched `D:\unclog`. Loop detector unit tests cover 4 repeats inside 3 minutes and ignore repeats spaced 4 minutes apart. Native Windows toast was not observed because no live loop fired.
+- Time Machine live IPC: created snapshot `20261228T095533Z` with 89 files / 1,082,743 bytes under `D:\UnclogData\snapshots`. Restore preview listed real project files such as `D:\unclog\AGENTS.md` and changed nothing. Snapshot/restore round-trip passed on `D:\unclog\.test-tmp\timemachine`. Restore onto `D:\unclog` is waiting for user confirmation.
+- Worktree Studio live IPC: listed `D:/unclog` on `main` with 18 dirty files. Preview would create `D:\unclog-worktrees\codex-parallel` on branch `unclog/codex-parallel`. That folder was not created. Create/list passed on disposable repo `D:\unclog\.test-tmp\worktree-repo`.
+- Rules sync live preview: would create `D:\unclog\CLAUDE.md`, `GEMINI.md`, `.windsurfrules`, ignore files, and `.cursor\rules\unclog-managed.mdc`. `D:\unclog\CLAUDE.md` was still missing after preview. Apply passed on `D:\unclog\.test-tmp\rulesync` and preserved `.mdc` frontmatter. Real sync is waiting for user confirmation.
+- Session index rebuilt to 389 sessions, including 54 VS Code / Copilot workspace DBs. UI search for `scanner` returned real Codex rollout files that exist on disk, including `C:\Users\Lenovo\.codex\sessions\2026\12\18\rollout-2026-12-18T17-34-26-01a2890a-0a4f-7c52-b482-77aef75948d9.jsonl` (1,068,510 bytes).
+- Disk/WSL live: no WSL distros, `vmmemWSL` not running, `.wslconfig` missing. Relocator sizes: Ollama 468 B, Cargo 1.08 GB, HuggingFace 141.1 MB, Claude 1.28 GB. Cleanup preview listed real C: caches and blocked `C:\Users\Lenovo\.codex\.tmp` with permission denied. Run cleanup was not clicked.
+- LZX: compact + rollback passed on `D:\unclog\.test-tmp\lzx-live`. Live preview of `D:\unclog\src-tauri\target` reported 18,734,081,751 bytes and did not run `compact`. Real target compression is waiting for user confirmation.
+- Rechecked after features 4-8: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` (43 passed), `npx tsc --noEmit`, `npm run build`. Native `cargo tauri dev` console errors: 0.
+- Windsurf MCP/sessions remain unverified because those files are missing or empty. Gemini CLI tmp chats remain unverified; Antigravity summaries were used instead. WSL compact/move remain unverified because no distro is installed.
+- Production `D:\unclog\src-tauri\target\release\unclog.exe` live test at 15:32 IST on `http://tauri.localhost/`: scan, secrets, token tax, session rebuild/search/handoff, quota, snapshot restore preview, worktree preview, rules sync preview, LZX preview, WSL RAM/.wslconfig, and cleanup preview all ran through real IPC. Console errors: 0. Destructive confirm buttons were not used.
 
 ---
 

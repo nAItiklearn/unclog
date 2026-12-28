@@ -404,3 +404,46 @@ pub struct HandoffBrief {
     pub estimated_tokens: u32,
     pub generated_at: String,
 }
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct QuotaBurnReport {
+    pub window_hours: u32,
+    pub events: u32,
+    pub estimated_tokens: u32,
+    pub hottest_tool: String,
+    pub loop_alerts: Vec<String>,
+    pub token_killers: Vec<String>,
+    pub warnings: Vec<String>,
+    pub scanned_at: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct SnapshotInfo {
+    pub id: String,
+    pub created_at: String,
+    pub file_count: u32,
+    pub bytes: u64,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct WorktreeInfo {
+    pub path: String,
+    pub branch: String,
+    pub dirty_files: u32,
+    pub ahead: u32,
+    pub behind: u32,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct SyncPreview {
+    pub target: String,
+    pub action: String,
+    pub preview: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct CompressPreview {
+    pub path: String,
+    pub bytes: u64,
+    pub command_preview: String,
+}

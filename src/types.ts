@@ -281,6 +281,44 @@ export interface HandoffBrief {
   generated_at: string;
 }
 
+export interface QuotaBurnReport {
+  window_hours: number;
+  events: number;
+  estimated_tokens: number;
+  hottest_tool: string;
+  loop_alerts: string[];
+  token_killers: string[];
+  warnings: string[];
+  scanned_at: string;
+}
+
+export interface SnapshotInfo {
+  id: string;
+  created_at: string;
+  file_count: number;
+  bytes: number;
+}
+
+export interface WorktreeInfo {
+  path: string;
+  branch: string;
+  dirty_files: number;
+  ahead: number;
+  behind: number;
+}
+
+export interface SyncPreview {
+  target: string;
+  action: string;
+  preview: string;
+}
+
+export interface CompressPreview {
+  path: string;
+  bytes: number;
+  command_preview: string;
+}
+
 export type ActiveTab =
   | "scanner"
   | "cleaner"
@@ -288,4 +326,8 @@ export type ActiveTab =
   | "secrets"
   | "tokens"
   | "sessions"
+  | "quota"
+  | "timemachine"
+  | "worktrees"
+  | "rulesync"
   | "settings";

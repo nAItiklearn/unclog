@@ -13,6 +13,11 @@ import type {
   SessionIndexReport,
   SessionHit,
   HandoffBrief,
+  QuotaBurnReport,
+  SnapshotInfo,
+  WorktreeInfo,
+  SyncPreview,
+  CompressPreview,
 } from "./types";
 import {
   addCustomFolder,
@@ -35,6 +40,21 @@ import {
   rebuildSessionIndex,
   searchSessions,
   generateHandoff,
+  scanQuotaBurn,
+  createSnapshot,
+  listSnapshots,
+  previewSnapshotRestore,
+  restoreSnapshot,
+  listWorktrees,
+  previewWorktree,
+  worktreeOverlapWarning,
+  createWorktree,
+  previewRulesSync,
+  applyRulesSync,
+  previewLzxCompress,
+  applyLzxCompress,
+  readWslConfig,
+  readWslRam,
   discardRelocationRollback,
 } from "./lib/ipc";
 import { applyTheme, readStoredTheme, type ThemeMode } from "./lib/theme";
@@ -46,6 +66,10 @@ import { SettingsRulesTab } from "./components/SettingsRulesTab";
 import { SecretShieldTab } from "./components/SecretShieldTab";
 import { TokenTaxTab } from "./components/TokenTaxTab";
 import { SessionHandoffTab } from "./components/SessionHandoffTab";
+import { QuotaRadarTab } from "./components/QuotaRadarTab";
+import { TimeMachineTab } from "./components/TimeMachineTab";
+import { WorktreeStudioTab } from "./components/WorktreeStudioTab";
+import { RuleSyncTab } from "./components/RuleSyncTab";
 import { DryRunCleanupModal, RelocationPreviewModal } from "./components/DryRunModal";
 
 const NAV_ITEMS: { id: ActiveTab; label: string; group: "Workspace" | "System" }[] = [
@@ -55,6 +79,10 @@ const NAV_ITEMS: { id: ActiveTab; label: string; group: "Workspace" | "System" }
   { id: "secrets", label: "Secret Shield", group: "Workspace" },
   { id: "tokens", label: "Token Tax", group: "Workspace" },
   { id: "sessions", label: "Handoff & Search", group: "Workspace" },
+  { id: "quota", label: "Quota Radar", group: "Workspace" },
+  { id: "timemachine", label: "Time Machine", group: "Workspace" },
+  { id: "worktrees", label: "Worktrees", group: "Workspace" },
+  { id: "rulesync", label: "Rules & Compress", group: "Workspace" },
   { id: "settings", label: "Settings & Rules", group: "System" },
 ];
 
@@ -89,12 +117,41 @@ export default function App() {
   const [handoffBrief, setHandoffBrief] = useState<HandoffBrief | null>(null);
   const [sessionBusy, setSessionBusy] = useState(false);
   const [sessionQuery, setSessionQuery] = useState("scanner");
+  const [quotaReport, setQuotaReport] = useState<QuotaBurnReport | null>(null);
+  const [quotaScanning, setQuotaScanning] = useState(false);
+  const [snapshots, setSnapshots] = useState<SnapshotInfo[]>([]);
+  const [snapshotPreview, setSnapshotPreview] = useState<string[]>([]);
+  const [snapshotBusy, setSnapshotBusy] = useState(false);
+  const [worktrees, setWorktrees] = useState<WorktreeInfo[]>([]);
+  const [worktreePreview, setWorktreePreview] = useState<string | null>(null);
+  const [worktreeOverlap, setWorktreeOverlap] = useState<string | null>(null);
+  const [worktreeBusy, setWorktreeBusy] = useState(false);
+  const [syncPreview, setSyncPreview] = useState<SyncPreview[]>([]);
+  const [compressPreview, setCompressPreview] = useState<CompressPreview | null>(null);
+  const [rulesBusy, setRulesBusy] = useState(false);
+  const [wslConfigText, setWslConfigText] = useState<string | null>(null);
+  const [wslRamText, setWslRamText] = useState<string | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   const notify = useCallback((msg: string) => {
     setToast(msg);
     setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 5000);
   }, []);
+
+  const handleQuotaScan = useCallback(async () => {
+    setQuotaScanning(true);
+    try {
+      const next = await scanQuotaBurn(secretProjectPath);
+      setQuotaReport(next);
+      if (next.loop_alerts.length > 0) {
+        notify(next.loop_alerts[0] ?? "Runaway loop detected.");
+      }
+    } catch (err) {
+      notify(`Quota scan failed: ${String(err)}`);
+    } finally {
+      setQuotaScanning(false);
+    }
+  }, [notify, secretProjectPath]);
 
   useEffect(() => {
     applyTheme(theme);
@@ -499,6 +556,22 @@ export default function App() {
                 wslDistros={report?.wsl_distros ?? []}
                 onRequestPlan={handleRequestRelocationPlan}
                 onDiscardRollback={handleDiscardRollback}
+                wslConfigText={wslConfigText}
+                wslRamText={wslRamText}
+                onReadWslConfig={async () => {
+                  try {
+                    setWslConfigText(await readWslConfig());
+                  } catch (err) {
+                    notify(`Could not read .wslconfig: ${String(err)}`);
+                  }
+                }}
+                onReadWslRam={async () => {
+                  try {
+                    setWslRamText(await readWslRam());
+                  } catch (err) {
+                    notify(`Could not read WSL RAM: ${String(err)}`);
+                  }
+                }}
               />
             )}
 
@@ -617,6 +690,185 @@ export default function App() {
                     notify(`Handoff failed: ${String(err)}`);
                   } finally {
                     setSessionBusy(false);
+                  }
+                }}
+              />
+            )}
+
+            {activeTab === "quota" && (
+              <QuotaRadarTab
+                report={quotaReport}
+                scanning={quotaScanning}
+                onScan={handleQuotaScan}
+              />
+            )}
+
+            {activeTab === "timemachine" && (
+              <TimeMachineTab
+                snapshots={snapshots}
+                preview={snapshotPreview}
+                busy={snapshotBusy}
+                onCreate={async () => {
+                  setSnapshotBusy(true);
+                  try {
+                    const snap = await createSnapshot(secretProjectPath);
+                    setSnapshots(await listSnapshots());
+                    notify(`Snapshot ${snap.id} stored on D:\\UnclogData.`);
+                  } catch (err) {
+                    notify(`Snapshot failed: ${String(err)}`);
+                  } finally {
+                    setSnapshotBusy(false);
+                  }
+                }}
+                onRefresh={async () => {
+                  setSnapshotBusy(true);
+                  try {
+                    setSnapshots(await listSnapshots());
+                  } catch (err) {
+                    notify(`Could not list snapshots: ${String(err)}`);
+                  } finally {
+                    setSnapshotBusy(false);
+                  }
+                }}
+                onPreviewRestore={async (id) => {
+                  setSnapshotBusy(true);
+                  try {
+                    setSnapshotPreview(await previewSnapshotRestore(id, secretProjectPath));
+                    notify("Restore preview ready. No project files were changed.");
+                  } catch (err) {
+                    notify(`Restore preview failed: ${String(err)}`);
+                  } finally {
+                    setSnapshotBusy(false);
+                  }
+                }}
+                onRestore={async (id) => {
+                  const confirmed = window.confirm(
+                    `Restore snapshot ${id} onto ${secretProjectPath}? This rewrites project files.`,
+                  );
+                  if (!confirmed) return;
+                  setSnapshotBusy(true);
+                  try {
+                    const restored = await restoreSnapshot(id, secretProjectPath);
+                    notify(`Restored ${restored} files from snapshot ${id}.`);
+                  } catch (err) {
+                    notify(`Restore failed: ${String(err)}`);
+                  } finally {
+                    setSnapshotBusy(false);
+                  }
+                }}
+              />
+            )}
+
+            {activeTab === "worktrees" && (
+              <WorktreeStudioTab
+                worktrees={worktrees}
+                preview={worktreePreview}
+                overlap={worktreeOverlap}
+                busy={worktreeBusy}
+                onRefresh={async () => {
+                  setWorktreeBusy(true);
+                  try {
+                    const [listed, warning] = await Promise.all([
+                      listWorktrees(secretProjectPath),
+                      worktreeOverlapWarning(secretProjectPath),
+                    ]);
+                    setWorktrees(listed);
+                    setWorktreeOverlap(warning);
+                  } catch (err) {
+                    notify(`Worktree list failed: ${String(err)}`);
+                  } finally {
+                    setWorktreeBusy(false);
+                  }
+                }}
+                onPreviewCreate={async () => {
+                  setWorktreeBusy(true);
+                  try {
+                    setWorktreePreview(await previewWorktree(secretProjectPath, "codex-parallel"));
+                    notify("Worktree preview ready. No worktree was created.");
+                  } catch (err) {
+                    notify(`Worktree preview failed: ${String(err)}`);
+                  } finally {
+                    setWorktreeBusy(false);
+                  }
+                }}
+                onCreate={async () => {
+                  const confirmed = window.confirm(
+                    "Create worktree D:\\unclog-worktrees\\codex-parallel on branch unclog/codex-parallel?",
+                  );
+                  if (!confirmed) return;
+                  setWorktreeBusy(true);
+                  try {
+                    await createWorktree(secretProjectPath, "codex-parallel");
+                    setWorktrees(await listWorktrees(secretProjectPath));
+                    notify("Worktree created.");
+                  } catch (err) {
+                    notify(`Worktree create failed: ${String(err)}`);
+                  } finally {
+                    setWorktreeBusy(false);
+                  }
+                }}
+              />
+            )}
+
+            {activeTab === "rulesync" && (
+              <RuleSyncTab
+                syncPreview={syncPreview}
+                compressPreview={compressPreview}
+                busy={rulesBusy}
+                onPreviewSync={async () => {
+                  setRulesBusy(true);
+                  try {
+                    setSyncPreview(await previewRulesSync(secretProjectPath));
+                    notify("Rules sync preview ready. No files were changed.");
+                  } catch (err) {
+                    notify(`Rules sync preview failed: ${String(err)}`);
+                  } finally {
+                    setRulesBusy(false);
+                  }
+                }}
+                onApplySync={async () => {
+                  const confirmed = window.confirm(
+                    `Write managed rules and ignore files into ${secretProjectPath}?`,
+                  );
+                  if (!confirmed) return;
+                  setRulesBusy(true);
+                  try {
+                    const written = await applyRulesSync(secretProjectPath);
+                    notify(`Updated ${written.length} rule files.`);
+                  } catch (err) {
+                    notify(`Rules sync failed: ${String(err)}`);
+                  } finally {
+                    setRulesBusy(false);
+                  }
+                }}
+                onPreviewCompress={async () => {
+                  setRulesBusy(true);
+                  try {
+                    setCompressPreview(await previewLzxCompress("D:\\unclog\\src-tauri\\target"));
+                    notify("Compression preview ready. compact was not executed.");
+                  } catch (err) {
+                    notify(`Compression preview failed: ${String(err)}`);
+                  } finally {
+                    setRulesBusy(false);
+                  }
+                }}
+                onApplyCompress={async () => {
+                  if (!compressPreview) {
+                    notify("Preview a folder before compressing.");
+                    return;
+                  }
+                  const confirmed = window.confirm(
+                    `Compress ${compressPreview.path} with NTFS LZX?`,
+                  );
+                  if (!confirmed) return;
+                  setRulesBusy(true);
+                  try {
+                    await applyLzxCompress(compressPreview.path);
+                    notify("LZX compression finished.");
+                  } catch (err) {
+                    notify(`Compression failed: ${String(err)}`);
+                  } finally {
+                    setRulesBusy(false);
                   }
                 }}
               />

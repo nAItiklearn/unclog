@@ -1,10 +1,15 @@
+pub mod compress;
+pub mod quota;
 pub mod relocator;
+pub mod rulesync;
 pub mod safety;
 pub mod scanner;
 pub mod secrets;
 pub mod sessions;
+pub mod timemachine;
 pub mod tokenxray;
 pub mod types;
+pub mod worktrees;
 
 use chrono::Utc;
 use std::{
@@ -741,6 +746,147 @@ fn generate_handoff(project_path: Option<String>) -> Result<HandoffBrief, String
 }
 
 #[tauri::command(async)]
+fn scan_quota_burn(project_path: Option<String>) -> Result<QuotaBurnReport, String> {
+    quota::scan(project_path)
+}
+
+#[tauri::command(async)]
+fn create_snapshot(project_path: Option<String>) -> Result<SnapshotInfo, String> {
+    let project = project_path
+        .filter(|p| !p.trim().is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"D:\unclog"));
+    timemachine::create(&project)
+}
+
+#[tauri::command]
+fn list_snapshots() -> Result<Vec<SnapshotInfo>, String> {
+    timemachine::list()
+}
+
+#[tauri::command]
+fn preview_snapshot_restore(
+    snapshot_id: String,
+    project_path: Option<String>,
+) -> Result<Vec<String>, String> {
+    let project = project_path
+        .filter(|p| !p.trim().is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"D:\unclog"));
+    timemachine::preview_restore(&snapshot_id, &project)
+}
+
+#[tauri::command(async)]
+fn restore_snapshot(snapshot_id: String, project_path: Option<String>) -> Result<u32, String> {
+    let project = project_path
+        .filter(|p| !p.trim().is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"D:\unclog"));
+    timemachine::restore_to(&snapshot_id, &project)
+}
+
+#[tauri::command]
+fn list_worktrees(project_path: Option<String>) -> Result<Vec<WorktreeInfo>, String> {
+    let project = project_path
+        .filter(|p| !p.trim().is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"D:\unclog"));
+    worktrees::list(&project)
+}
+
+#[tauri::command]
+fn preview_worktree(project_path: Option<String>, name: String) -> Result<String, String> {
+    let project = project_path
+        .filter(|p| !p.trim().is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"D:\unclog"));
+    worktrees::preview_create(&project, &name)
+}
+
+#[tauri::command]
+fn worktree_overlap_warning(project_path: Option<String>) -> Result<String, String> {
+    let project = project_path
+        .filter(|p| !p.trim().is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"D:\unclog"));
+    Ok(worktrees::overlap_warning(&project))
+}
+
+#[tauri::command(async)]
+fn create_worktree(project_path: Option<String>, name: String) -> Result<WorktreeInfo, String> {
+    let project = project_path
+        .filter(|p| !p.trim().is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"D:\unclog"));
+    worktrees::create(&project, &name)
+}
+
+#[tauri::command]
+fn preview_rules_sync(project_path: Option<String>) -> Result<Vec<SyncPreview>, String> {
+    let project = project_path
+        .filter(|p| !p.trim().is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"D:\unclog"));
+    rulesync::preview(&project)
+}
+
+#[tauri::command(async)]
+fn apply_rules_sync(project_path: Option<String>) -> Result<Vec<String>, String> {
+    let project = project_path
+        .filter(|p| !p.trim().is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"D:\unclog"));
+    rulesync::apply_to(&project)
+}
+
+#[tauri::command]
+fn preview_lzx_compress(path: String) -> Result<CompressPreview, String> {
+    compress::preview(Path::new(&path))
+}
+
+#[tauri::command(async)]
+fn apply_lzx_compress(path: String) -> Result<String, String> {
+    compress::compress(Path::new(&path))
+}
+
+#[tauri::command(async)]
+fn undo_lzx_compress(path: String) -> Result<String, String> {
+    compress::decompress(Path::new(&path))
+}
+
+#[tauri::command]
+fn read_wsl_ram() -> Result<String, String> {
+    let mut system = sysinfo::System::new();
+    system.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+    let mut total = 0u64;
+    let mut found = false;
+    for process in system.processes().values() {
+        let name = process.name().to_string_lossy();
+        if name.eq_ignore_ascii_case("vmmemWSL") || name.eq_ignore_ascii_case("vmmem") {
+            total = total.saturating_add(process.memory());
+            found = true;
+        }
+    }
+    if found {
+        Ok(format!("vmmemWSL is using {total} bytes of RAM."))
+    } else {
+        Ok("vmmemWSL is not running.".to_string())
+    }
+}
+
+#[tauri::command]
+fn read_wslconfig() -> Result<String, String> {
+    let Some(home) = std::env::var_os("USERPROFILE") else {
+        return Err("USERPROFILE is not set.".to_string());
+    };
+    let path = PathBuf::from(home).join(".wslconfig");
+    if !path.exists() {
+        return Ok("No .wslconfig file is present on this laptop.".to_string());
+    }
+    fs::read_to_string(&path).map_err(|e| format!("Could not read .wslconfig: {e}"))
+}
+
+#[tauri::command(async)]
 fn export_diagnostic_log(
     state: tauri::State<'_, AppState>,
 ) -> Result<DiagnosticExportResult, String> {
@@ -828,6 +974,22 @@ pub fn run() {
             rebuild_session_index,
             search_sessions,
             generate_handoff,
+            scan_quota_burn,
+            create_snapshot,
+            list_snapshots,
+            preview_snapshot_restore,
+            restore_snapshot,
+            list_worktrees,
+            preview_worktree,
+            worktree_overlap_warning,
+            create_worktree,
+            preview_rules_sync,
+            apply_rules_sync,
+            preview_lzx_compress,
+            apply_lzx_compress,
+            undo_lzx_compress,
+            read_wslconfig,
+            read_wsl_ram,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Unclog desktop application");

@@ -6,6 +6,7 @@ interface SettingsRulesTabProps {
   rulesVersion: string;
   onRefreshRules: () => Promise<RulesRefreshResult>;
   onExportDiagnostics: () => Promise<DiagnosticExportResult>;
+  dataDir: string;
 }
 
 export function SettingsRulesTab({
@@ -13,6 +14,7 @@ export function SettingsRulesTab({
   rulesVersion,
   onRefreshRules,
   onExportDiagnostics,
+  dataDir,
 }: SettingsRulesTabProps) {
   const [refreshing, setRefreshing] = useState(false);
   const [refreshMessage, setRefreshMessage] = useState<string | null>(null);
@@ -49,8 +51,8 @@ export function SettingsRulesTab({
           <div>
             <div className="font-semibold text-ink">Rules manifest</div>
             <p className="mt-1 text-mute">
-              Open-source rule definitions for Windows AI coding agents. Remote refresh is prepared
-              for Ed25519 signature checks.
+              Open-source rule definitions for Windows AI coding agents. Refresh reloads the bundled
+              local manifest. Unclog does not download rules.
             </p>
             <div className="mt-3 flex flex-wrap gap-4 text-xs text-mute">
               <span>
@@ -111,6 +113,14 @@ export function SettingsRulesTab({
             username.
           </p>
         </div>
+      </section>
+
+      <section className="rounded-md border border-line bg-panel p-4">
+        <div className="font-semibold text-ink">Unclog data folder</div>
+        <p className="mt-1 text-mute">
+          Snapshots, session index, MCP profiles, backups, and quarantine stay in this folder.
+        </p>
+        <div className="mt-2 font-mono text-xs text-faint">{dataDir || "Loading…"}</div>
       </section>
 
       <section className="rounded-md border border-line bg-panel p-4">

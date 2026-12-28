@@ -5,6 +5,8 @@ interface WorktreeStudioTabProps {
   preview: string | null;
   overlap: string | null;
   busy: boolean;
+  name: string;
+  onNameChange: (name: string) => void;
   onRefresh: () => Promise<void>;
   onPreviewCreate: () => Promise<void>;
   onCreate: () => Promise<void>;
@@ -15,6 +17,8 @@ export function WorktreeStudioTab({
   preview,
   overlap,
   busy,
+  name,
+  onNameChange,
   onRefresh,
   onPreviewCreate,
   onCreate,
@@ -33,6 +37,15 @@ export function WorktreeStudioTab({
           {overlap}
         </div>
       )}
+      <label className="flex max-w-sm flex-col gap-1 text-sm text-mute">
+        Worktree name
+        <input
+          type="text"
+          value={name}
+          onChange={(e) => onNameChange(e.target.value)}
+          className="rounded-md border border-line bg-panel px-2.5 py-1.5 text-sm text-ink focus:border-mute focus:outline-none"
+        />
+      </label>
       <div className="flex gap-2">
         <button
           type="button"

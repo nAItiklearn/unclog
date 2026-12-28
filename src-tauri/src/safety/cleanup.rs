@@ -51,15 +51,19 @@ fn vault(create: bool) -> io::Result<PathBuf> {
         }
         return paths::checked(&base);
     }
-    let mut base = paths::checked(&PathBuf::from(
-        std::env::var_os("LOCALAPPDATA").ok_or(io::ErrorKind::NotFound)?,
-    ))?;
-    for name in ["Unclog", "quarantine"] {
-        let child = base.join(name);
-        if create && !child.try_exists()? {
-            fs::create_dir(&child)?
-        }
+    let data = crate::datadir::data_dir().map_err(io::Error::other)?;
+    fs::create_dir_all(&data)?;
+    let mut base = paths::checked(&data)?;
+    let child = base.join("quarantine");
+    if create && !child.try_exists()? {
+        fs::create_dir(&child)?;
+    }
+    if child.try_exists()? {
         base = paths::within(&base, &child)?;
+    } else if create {
+        return Err(io::ErrorKind::NotFound.into());
+    } else {
+        return Ok(child);
     }
     Ok(base)
 }
@@ -160,7 +164,13 @@ pub fn execute(target: &CleanupTarget, allow_amber: bool) -> io::Result<Option<Q
         prune(&root)?;
         return Ok(None);
     }
+    if tool_running_for(&root)? {
+        return Err(io::Error::other(
+            "matching tool process started after preview",
+        ));
+    }
     let files = list(&root)?;
+    preflight(&root, &files)?;
     let total = scanner::unique_bytes(&root)?;
     if total != target.expected_bytes {
         return Err(io::Error::other("size changed or hardlinks present"));
@@ -173,8 +183,14 @@ pub fn execute(target: &CleanupTarget, allow_amber: bool) -> io::Result<Option<Q
         let id = format!("{}-{}", now.timestamp_micros(), std::process::id());
         let base = vault(true)?;
         let archive = base.join(format!("{id}.zst"));
-        pack(&root, &files, &archive)?;
-        unpack(&root, &archive, true)?;
+        if let Err(error) = pack(&root, &files, &archive) {
+            let _ = fs::remove_file(&archive);
+            return Err(error);
+        }
+        if let Err(error) = unpack(&root, &archive, true) {
+            let _ = fs::remove_file(&archive);
+            return Err(error);
+        }
         let record = QuarantineEntry {
             app_name: target.app_name.clone(),
             original_path: root.to_string_lossy().into_owned(),
@@ -299,19 +315,69 @@ fn relative(path: &Path) -> io::Result<()> {
             || name.starts_with(".env")
             || matches!(
                 name.as_str(),
-                ".ssh"
-                    | ".git"
-                    | "auth.json"
-                    | "settings.json"
-                    | "config.toml"
-                    | ".credentials.json"
-                    | "mcp.json"
-                    | "claude.md"
+                ".ssh" | ".git" | "auth.json" | ".credentials.json" | "chats"
             )
             || name.ends_with(".key")
         {
-            return Err(io::ErrorKind::PermissionDenied.into());
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("blocked file {name}"),
+            ));
         }
+    }
+    Ok(())
+}
+
+fn tool_running_for(path: &Path) -> io::Result<bool> {
+    let processes = locks::snapshot();
+    for rule in scanner::rules()?.agents {
+        let owns = rule
+            .roots
+            .iter()
+            .filter_map(|raw| scanner::expand(raw))
+            .any(|root| {
+                paths::comparable_key(path)
+                    .ok()
+                    .zip(paths::comparable_key(&root).ok())
+                    .is_some_and(|(item, base)| item == base || item.starts_with(&(base + "\\")))
+            });
+        if !owns {
+            continue;
+        }
+        for matcher in &rule.process_match {
+            let hints = matcher
+                .cmdline_contains
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>();
+            if locks::blocker(&processes, &matcher.exe, &hints).is_some() {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+fn preflight(root: &Path, files: &Files) -> io::Result<()> {
+    for (rel, size) in files {
+        if size.is_none() {
+            continue;
+        }
+        let path = paths::within(root, &root.join(rel))?;
+        let meta = fs::metadata(&path)?;
+        if meta.permissions().readonly() {
+            return Err(io::Error::other(format!(
+                "read-only file {}",
+                path.display()
+            )));
+        }
+        fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&path)
+            .map_err(|e| {
+                io::Error::other(format!("locked or unreadable {}: {e}", path.display()))
+            })?;
     }
     Ok(())
 }
@@ -561,9 +627,10 @@ mod tests {
             r"\\server\share",
             "auth.json",
             ".env",
-            "settings.json",
+            "chats",
         ] {
             assert!(relative(Path::new(path)).is_err(), "{path}");
         }
+        assert!(relative(Path::new("settings.json")).is_ok());
     }
 }

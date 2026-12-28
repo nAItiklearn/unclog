@@ -41,7 +41,7 @@ export function SecretShieldTab({
             value={projectPath}
             onChange={(e) => onProjectPathChange(e.target.value)}
             className="rounded-md border border-line bg-panel px-2.5 py-1.5 text-sm text-ink focus:border-mute focus:outline-none"
-            placeholder="D:\unclog"
+            placeholder="Choose a project folder"
           />
         </label>
         <button

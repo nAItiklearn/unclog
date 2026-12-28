@@ -719,6 +719,16 @@ pub fn rules() -> io::Result<RulesBundle> {
     Ok(rules)
 }
 
+fn gemini_tmp_has_chats(tmp: &Path) -> bool {
+    let Ok(entries) = fs::read_dir(tmp) else {
+        return false;
+    };
+    entries.flatten().any(|entry| {
+        let chats = entry.path().join("chats");
+        chats.is_dir()
+    })
+}
+
 pub(crate) fn expand(raw: &str) -> Option<PathBuf> {
     let (key, relative) = raw.strip_prefix('%')?.split_once("%\\")?;
     if !matches!(key, "USERPROFILE" | "APPDATA" | "LOCALAPPDATA") {
@@ -809,6 +819,9 @@ pub fn scan() -> io::Result<ScanReport> {
                         || label == "worktrees"
                         || rule.id == "docker-wsl-cache"
                         || (rule.id == "cargo" && label == "bin")
+                        || (rule.id == "gemini-cli"
+                            && label == "tmp"
+                            && gemini_tmp_has_chats(&path))
                     {
                         SafetyTier::Red
                     } else {

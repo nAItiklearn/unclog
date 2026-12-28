@@ -53,6 +53,8 @@ import {
   applyRulesSync,
   previewLzxCompress,
   applyLzxCompress,
+  undoLzxCompress,
+  getDataDir,
   readWslConfig,
   readWslRam,
   discardRelocationRollback,
@@ -82,7 +84,7 @@ const NAV_ITEMS: { id: ActiveTab; label: string; group: "Workspace" | "System" }
   { id: "quota", label: "Quota Radar", group: "Workspace" },
   { id: "timemachine", label: "Time Machine", group: "Workspace" },
   { id: "worktrees", label: "Worktrees", group: "Workspace" },
-  { id: "rulesync", label: "Rules & Compress", group: "Workspace" },
+  { id: "rulesync", label: "Rules Sync", group: "Workspace" },
   { id: "settings", label: "Settings & Rules", group: "System" },
 ];
 
@@ -107,7 +109,10 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
   const [secretReport, setSecretReport] = useState<SecretScanReport | null>(null);
   const [secretScanning, setSecretScanning] = useState(false);
-  const [secretProjectPath, setSecretProjectPath] = useState("D:\\unclog");
+  const [secretProjectPath, setSecretProjectPath] = useState("");
+  const [dataDir, setDataDirState] = useState("");
+  const [worktreeName, setWorktreeName] = useState("agent-parallel");
+  const [compressPath, setCompressPath] = useState("");
   const [tokenReport, setTokenReport] = useState<TokenTaxReport | null>(null);
   const [tokenScanning, setTokenScanning] = useState(false);
   const [mcpProfiles, setMcpProfiles] = useState<McpProfile[]>([]);
@@ -156,6 +161,12 @@ export default function App() {
   useEffect(() => {
     applyTheme(theme);
   }, [theme]);
+
+  useEffect(() => {
+    void getDataDir()
+      .then((value) => setDataDirState(value))
+      .catch(() => undefined);
+  }, []);
 
   const runScan = useCallback(async () => {
     setScanning(true);
@@ -460,6 +471,16 @@ export default function App() {
           >
             {theme === "dark" ? "Light theme" : "Dark theme"}
           </button>
+          <label className="hidden items-center gap-2 text-xs text-mute lg:flex">
+            Project
+            <input
+              type="text"
+              value={secretProjectPath}
+              onChange={(e) => setSecretProjectPath(e.target.value)}
+              placeholder="Choose a project folder"
+              className="w-56 rounded-md border border-line bg-panel px-2 py-1.5 text-sm text-ink focus:border-mute focus:outline-none"
+            />
+          </label>
           <span className="hidden text-xs text-faint sm:inline">Free · local</span>
         </div>
       </header>
@@ -572,6 +593,53 @@ export default function App() {
                     notify(`Could not read WSL RAM: ${String(err)}`);
                   }
                 }}
+                compressPath={compressPath}
+                compressPreview={compressPreview}
+                onCompressPathChange={setCompressPath}
+                onPreviewCompress={async () => {
+                  try {
+                    if (!compressPath.trim()) {
+                      notify("Choose a folder before previewing compression.");
+                      return;
+                    }
+                    setCompressPreview(await previewLzxCompress(compressPath));
+                    notify("Compression preview ready. compact was not executed.");
+                  } catch (err) {
+                    notify(`Compression preview failed: ${String(err)}`);
+                  }
+                }}
+                onApplyCompress={async () => {
+                  if (!compressPreview) {
+                    notify("Preview a folder before compressing.");
+                    return;
+                  }
+                  const confirmed = window.confirm(
+                    `Compress ${compressPreview.path} with NTFS LZX?`,
+                  );
+                  if (!confirmed) return;
+                  try {
+                    await applyLzxCompress(compressPreview.path);
+                    notify("LZX compression finished.");
+                  } catch (err) {
+                    notify(`Compression failed: ${String(err)}`);
+                  }
+                }}
+                onUndoCompress={async () => {
+                  if (!compressPreview) {
+                    notify("Preview a folder before undoing compression.");
+                    return;
+                  }
+                  const confirmed = window.confirm(
+                    `Undo LZX compression on ${compressPreview.path}?`,
+                  );
+                  if (!confirmed) return;
+                  try {
+                    await undoLzxCompress(compressPreview.path);
+                    notify("LZX compression undone.");
+                  } catch (err) {
+                    notify(`Compression undo failed: ${String(err)}`);
+                  }
+                }}
               />
             )}
 
@@ -631,7 +699,7 @@ export default function App() {
                       disabled_servers: disabledServers,
                     });
                     setMcpProfiles(profiles);
-                    notify(`Saved MCP profile ${name} on D:\\UnclogData.`);
+                    notify(`Saved MCP profile ${name} in the Unclog data folder.`);
                   } catch (err) {
                     notify(`Could not save profile: ${String(err)}`);
                   }
@@ -713,7 +781,7 @@ export default function App() {
                   try {
                     const snap = await createSnapshot(secretProjectPath);
                     setSnapshots(await listSnapshots());
-                    notify(`Snapshot ${snap.id} stored on D:\\UnclogData.`);
+                    notify(`Snapshot ${snap.id} stored in the Unclog data folder.`);
                   } catch (err) {
                     notify(`Snapshot failed: ${String(err)}`);
                   } finally {
@@ -742,6 +810,10 @@ export default function App() {
                   }
                 }}
                 onRestore={async (id) => {
+                  if (snapshotPreview.length === 0) {
+                    notify("Preview restore before rewriting project files.");
+                    return;
+                  }
                   const confirmed = window.confirm(
                     `Restore snapshot ${id} onto ${secretProjectPath}? This rewrites project files.`,
                   );
@@ -765,6 +837,8 @@ export default function App() {
                 preview={worktreePreview}
                 overlap={worktreeOverlap}
                 busy={worktreeBusy}
+                name={worktreeName}
+                onNameChange={setWorktreeName}
                 onRefresh={async () => {
                   setWorktreeBusy(true);
                   try {
@@ -783,7 +857,7 @@ export default function App() {
                 onPreviewCreate={async () => {
                   setWorktreeBusy(true);
                   try {
-                    setWorktreePreview(await previewWorktree(secretProjectPath, "codex-parallel"));
+                    setWorktreePreview(await previewWorktree(secretProjectPath, worktreeName));
                     notify("Worktree preview ready. No worktree was created.");
                   } catch (err) {
                     notify(`Worktree preview failed: ${String(err)}`);
@@ -793,12 +867,12 @@ export default function App() {
                 }}
                 onCreate={async () => {
                   const confirmed = window.confirm(
-                    "Create worktree D:\\unclog-worktrees\\codex-parallel on branch unclog/codex-parallel?",
+                    `Create worktree ${worktreeName} on branch unclog/${worktreeName}?`,
                   );
                   if (!confirmed) return;
                   setWorktreeBusy(true);
                   try {
-                    await createWorktree(secretProjectPath, "codex-parallel");
+                    await createWorktree(secretProjectPath, worktreeName);
                     setWorktrees(await listWorktrees(secretProjectPath));
                     notify("Worktree created.");
                   } catch (err) {
@@ -813,7 +887,6 @@ export default function App() {
             {activeTab === "rulesync" && (
               <RuleSyncTab
                 syncPreview={syncPreview}
-                compressPreview={compressPreview}
                 busy={rulesBusy}
                 onPreviewSync={async () => {
                   setRulesBusy(true);
@@ -841,36 +914,6 @@ export default function App() {
                     setRulesBusy(false);
                   }
                 }}
-                onPreviewCompress={async () => {
-                  setRulesBusy(true);
-                  try {
-                    setCompressPreview(await previewLzxCompress("D:\\unclog\\src-tauri\\target"));
-                    notify("Compression preview ready. compact was not executed.");
-                  } catch (err) {
-                    notify(`Compression preview failed: ${String(err)}`);
-                  } finally {
-                    setRulesBusy(false);
-                  }
-                }}
-                onApplyCompress={async () => {
-                  if (!compressPreview) {
-                    notify("Preview a folder before compressing.");
-                    return;
-                  }
-                  const confirmed = window.confirm(
-                    `Compress ${compressPreview.path} with NTFS LZX?`,
-                  );
-                  if (!confirmed) return;
-                  setRulesBusy(true);
-                  try {
-                    await applyLzxCompress(compressPreview.path);
-                    notify("LZX compression finished.");
-                  } catch (err) {
-                    notify(`Compression failed: ${String(err)}`);
-                  } finally {
-                    setRulesBusy(false);
-                  }
-                }}
               />
             )}
 
@@ -880,6 +923,7 @@ export default function App() {
                 rulesVersion={report?.rules_version ?? "2026.12.21-beta.1"}
                 onRefreshRules={refreshRules}
                 onExportDiagnostics={exportDiagnosticLog}
+                dataDir={dataDir}
               />
             )}
           </main>

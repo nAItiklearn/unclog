@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { DetectedItem, DriveInfo, RelocationRequest, WslDistroInfo } from "../types";
+import type { CompressPreview, DetectedItem, DriveInfo, RelocationRequest, WslDistroInfo } from "../types";
 import { formatBytes } from "../lib/format";
 
 interface WslRelocatorTabProps {
@@ -13,6 +13,12 @@ interface WslRelocatorTabProps {
   wslRamText: string | null;
   onReadWslConfig: () => Promise<void>;
   onReadWslRam: () => Promise<void>;
+  compressPath: string;
+  compressPreview: CompressPreview | null;
+  onCompressPathChange: (path: string) => void;
+  onPreviewCompress: () => Promise<void>;
+  onApplyCompress: () => Promise<void>;
+  onUndoCompress: () => Promise<void>;
 }
 
 const TIER1_ENV_TARGETS = [
@@ -57,6 +63,12 @@ export function WslRelocatorTab({
   wslRamText,
   onReadWslConfig,
   onReadWslRam,
+  compressPath,
+  compressPreview,
+  onCompressPathChange,
+  onPreviewCompress,
+  onApplyCompress,
+  onUndoCompress,
 }: WslRelocatorTabProps) {
   const secondaryDrives = drives.filter((d) => d.is_fixed && d.is_ntfs && !d.is_system_drive);
   const [selectedDrive, setSelectedDrive] = useState<string>(
@@ -308,6 +320,53 @@ export function WslRelocatorTab({
         </div>
         {wslConfigText && (
           <pre className="mt-3 whitespace-pre-wrap text-xs text-mute">{wslConfigText}</pre>
+        )}
+      </section>
+
+      <section className="rounded-md border border-line bg-panel px-3.5 py-3">
+        <div className="text-sm font-medium text-ink">NTFS LZX compression</div>
+        <p className="mt-1 text-xs text-mute">
+          Preview measures the folder first. compact runs only after you confirm. Undo restores
+          uncompressed files.
+        </p>
+        <label className="mt-3 flex flex-col gap-1 text-sm text-mute">
+          Folder
+          <input
+            type="text"
+            value={compressPath}
+            onChange={(e) => onCompressPathChange(e.target.value)}
+            placeholder="Choose an NTFS folder"
+            className="rounded-md border border-line bg-canvas px-2.5 py-1.5 text-sm text-ink focus:border-mute focus:outline-none"
+          />
+        </label>
+        <div className="mt-3 flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => void onPreviewCompress()}
+            className="rounded-md border border-line bg-canvas px-3 py-1.5 text-sm text-ink hover:bg-hover"
+          >
+            Preview compression
+          </button>
+          <button
+            type="button"
+            onClick={() => void onApplyCompress()}
+            className="rounded-md border border-line bg-canvas px-3 py-1.5 text-sm text-ink hover:bg-hover"
+          >
+            Compress previewed folder
+          </button>
+          <button
+            type="button"
+            onClick={() => void onUndoCompress()}
+            className="rounded-md border border-line bg-canvas px-3 py-1.5 text-sm text-ink hover:bg-hover"
+          >
+            Undo compression
+          </button>
+        </div>
+        {compressPreview && (
+          <div className="mt-3 text-sm text-mute">
+            {compressPreview.path} · {compressPreview.bytes} bytes
+            <div>{compressPreview.command_preview}</div>
+          </div>
         )}
       </section>
     </div>

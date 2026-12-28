@@ -24,8 +24,8 @@ export function TimeMachineTab({
       <div>
         <h1 className="text-lg font-semibold text-ink">Agent Time Machine</h1>
         <p className="mt-1 text-sm text-mute">
-          Source snapshots stay on D:\UnclogData. Restore shows a preview first and rewrites the
-          project only after you confirm.
+          Snapshots stay in the Unclog data folder. Restore shows a preview first and rewrites the
+          project only after you confirm. Restore also snapshots the current project first.
         </p>
       </div>
       <div className="flex gap-2">
@@ -70,7 +70,8 @@ export function TimeMachineTab({
               <button
                 type="button"
                 onClick={() => void onRestore(snap.id)}
-                className="rounded-md border border-line px-2 py-1 text-xs text-ink hover:bg-hover"
+                disabled={preview.length === 0}
+                className="rounded-md border border-line px-2 py-1 text-xs text-ink hover:bg-hover disabled:text-faint"
               >
                 Restore snapshot
               </button>

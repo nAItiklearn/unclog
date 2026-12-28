@@ -111,8 +111,8 @@
         { "exe": "node.exe", "cmdline_contains": ["gemini-cli", "@google/gemini-cli"] }
       ],
       "roots": ["%USERPROFILE%\\.gemini", "%USERPROFILE%\\.antigravity"],
-      "safe_paths": ["tmp", "logs", "cache"],
-      "review_paths": ["history", "sessions"],
+      "safe_paths": ["logs", "cache"],
+      "review_paths": ["history", "sessions", "tmp"],
       "protected_paths": ["oauth_creds.json", "settings.json"],
       "relocatable_subfolders": ["history"]
     },

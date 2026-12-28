@@ -10,8 +10,6 @@ use std::{
     time::SystemTime,
 };
 
-const DB_PATH: &str = r"D:\UnclogData\sessions.sqlite";
-
 fn display_path(path: &Path) -> String {
     path.to_string_lossy()
         .trim_start_matches(r"\\?\")
@@ -23,7 +21,7 @@ fn env_path(key: &str, relative: &str) -> Option<PathBuf> {
 }
 
 fn open_db() -> Result<Connection, String> {
-    let path = PathBuf::from(DB_PATH);
+    let path = crate::datadir::sessions_db()?;
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
@@ -110,14 +108,14 @@ fn insert_session(
     conn.execute(
         "INSERT OR REPLACE INTO sessions (id, tool, path, title, body, updated_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        params![id, tool, path, title, body, updated_at],
+        params![id, tool, path, secrets::scrub(title), body, updated_at],
     )
     .map_err(|e| e.to_string())?;
     conn.execute("DELETE FROM sessions_fts WHERE id = ?1", params![id])
         .map_err(|e| e.to_string())?;
     conn.execute(
         "INSERT INTO sessions_fts (id, tool, path, title, body) VALUES (?1, ?2, ?3, ?4, ?5)",
-        params![id, tool, path, title, body],
+        params![id, tool, path, secrets::scrub(title), body],
     )
     .map_err(|e| e.to_string())?;
     Ok(())
@@ -442,7 +440,9 @@ pub fn rebuild_index() -> Result<SessionIndexReport, String> {
             "Gemini CLI / Antigravity".into(),
         ],
         warnings,
-        db_path: DB_PATH.to_string(),
+        db_path: crate::datadir::sessions_db()?
+            .to_string_lossy()
+            .into_owned(),
         indexed_at: Utc::now().to_rfc3339(),
     })
 }
@@ -504,7 +504,7 @@ pub fn handoff(project_path: Option<String>) -> Result<HandoffBrief, String> {
     let project = project_path
         .filter(|p| !p.trim().is_empty())
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(r"D:\unclog"));
+        .unwrap_or_else(|| PathBuf::from("."));
     let status = git_text(&project, &["status", "--short"]);
     let diff = git_text(&project, &["diff", "--stat"]);
     let excerpt: String = body.chars().take(3500).collect();

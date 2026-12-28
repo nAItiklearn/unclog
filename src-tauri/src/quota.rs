@@ -347,7 +347,7 @@ pub fn scan(project_path: Option<String>) -> Result<QuotaBurnReport, String> {
     let project = project_path
         .filter(|path| !path.trim().is_empty())
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(r"D:\unclog"));
+        .unwrap_or_else(|| PathBuf::from("."));
 
     Ok(QuotaBurnReport {
         window_hours: 5,
@@ -368,7 +368,7 @@ mod tests {
 
     #[test]
     fn detects_repeated_failing_lines_inside_three_minutes() {
-        let dir = PathBuf::from(r"D:\unclog\.test-tmp\quota");
+        let dir = crate::datadir::test_tmp("quota");
         let _ = fs::create_dir_all(&dir);
         let path = dir.join("loop.jsonl");
         let mut file = fs::File::create(&path).expect("create");
@@ -397,7 +397,7 @@ mod tests {
 
     #[test]
     fn ignores_failing_lines_outside_three_minutes() {
-        let dir = PathBuf::from(r"D:\unclog\.test-tmp\quota-slow");
+        let dir = crate::datadir::test_tmp("quota-slow");
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("dir");
         let path = dir.join("slow.jsonl");

@@ -215,6 +215,25 @@ export async function undoLzxCompress(path: string): Promise<string> {
   return invoke<string>("undo_lzx_compress", { path });
 }
 
+export async function getDataDir(): Promise<string> {
+  requireTauri();
+  return invoke<string>("get_data_dir");
+}
+
+export async function setDataDir(path: string): Promise<string> {
+  requireTauri();
+  return invoke<string>("set_data_dir", { path });
+}
+
+export async function snapshotFileDiff(
+  snapshotId: string,
+  projectPath: string,
+  relative: string,
+): Promise<string> {
+  requireTauri();
+  return invoke<string>("snapshot_file_diff", { snapshotId, projectPath, relative });
+}
+
 export async function readWslConfig(): Promise<string> {
   requireTauri();
   return invoke<string>("read_wslconfig");

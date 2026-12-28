@@ -24,7 +24,7 @@ fn env_path(key: &str, relative: &str) -> Option<PathBuf> {
 }
 
 fn profiles_path() -> PathBuf {
-    PathBuf::from(r"D:\UnclogData\mcp-profiles.json")
+    crate::datadir::profiles_path().unwrap_or_else(|_| PathBuf::from("mcp-profiles.json"))
 }
 
 fn read_text(path: &Path) -> Result<Option<String>, String> {
@@ -206,7 +206,7 @@ pub fn scan(project_path: Option<String>) -> Result<TokenTaxReport, String> {
     let project = project_path
         .filter(|p| !p.trim().is_empty())
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(r"D:\unclog"));
+        .unwrap_or_else(|| PathBuf::from("."));
     let rule_files = [
         ("OpenAI Codex", "AGENTS.md"),
         ("Claude Code", "CLAUDE.md"),
@@ -426,7 +426,14 @@ mod tests {
 
     #[test]
     fn live_scan_finds_real_project_rules() {
-        let report = scan(Some(r"D:\unclog".to_string())).expect("scan");
+        let report = scan(Some(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .parent()
+                .expect("repo")
+                .to_string_lossy()
+                .into_owned(),
+        ))
+        .expect("scan");
         assert!(report.items.iter().any(|item| item.name == "AGENTS.md"));
         assert!(report
             .missing_ignores
@@ -436,8 +443,8 @@ mod tests {
 
     #[test]
     fn profile_apply_and_rollback_on_disposable_copy() {
-        let dir = PathBuf::from(r"D:\unclog\.test-tmp\mcp-profile");
-        let _ = fs::create_dir_all(&dir);
+        let dir = crate::datadir::test_tmp("mcp-profile");
+        crate::datadir::set_test_data_dir(Some(dir.join("data")));
         let path = dir.join("mcp.json");
         fs::write(
             &path,
@@ -455,5 +462,6 @@ mod tests {
         rollback_profile_paths(&[(path.clone(), false)]).expect("rollback");
         let restored = fs::read_to_string(&path).expect("read restored");
         assert!(!restored.contains("\"enabled\": false"));
+        crate::datadir::set_test_data_dir(None);
     }
 }

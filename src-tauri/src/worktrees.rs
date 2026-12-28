@@ -6,7 +6,9 @@ use std::{
 };
 
 fn git(project: &Path, args: &[&str]) -> Result<String, String> {
-    let output = Command::new("git")
+    let mut command = Command::new("git");
+    crate::procutil::hide_window(&mut command);
+    let output = command
         .arg("-C")
         .arg(project)
         .args(args)
@@ -73,10 +75,16 @@ pub fn list(project: &Path) -> Result<Vec<WorktreeInfo>, String> {
 }
 
 fn dest_for(name: &str) -> Result<PathBuf, String> {
-    if name.trim().is_empty() || name.contains(['\\', '/', ':', ' ']) {
+    if name.trim().is_empty()
+        || name.contains(['\\', '/', ':', ' '])
+        || name.contains("..")
+        || !name
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.'))
+    {
         return Err("Worktree name must be a simple folder name.".to_string());
     }
-    Ok(PathBuf::from(r"D:\unclog-worktrees").join(name))
+    Ok(crate::datadir::worktrees_dir()?.join(name))
 }
 
 pub fn preview_create(project: &Path, name: &str) -> Result<String, String> {
@@ -142,7 +150,7 @@ mod tests {
 
     #[test]
     fn creates_and_lists_worktree_in_temp_repo() {
-        let repo = PathBuf::from(r"D:\unclog\.test-tmp\worktree-repo");
+        let repo = crate::datadir::test_tmp("worktree-repo");
         let _ = fs::remove_dir_all(&repo);
         fs::create_dir_all(&repo).expect("repo");
         git(&repo, &["init"]).expect("init");
@@ -152,7 +160,7 @@ mod tests {
         fs::write(repo.join(".env"), "LOCAL_ONLY=1").expect("env");
         git(&repo, &["add", "README.md"]).expect("add");
         git(&repo, &["commit", "-m", "init"]).expect("commit");
-        let dest_root = PathBuf::from(r"D:\unclog\.test-tmp\worktrees");
+        let dest_root = crate::datadir::test_tmp("worktrees");
         let _ = fs::remove_dir_all(&dest_root);
         fs::create_dir_all(&dest_root).expect("dest");
         let dest = dest_root.join("agent-a");

@@ -20,20 +20,34 @@ fn patterns() -> &'static [Pattern] {
     static PATTERNS: OnceLock<Vec<Pattern>> = OnceLock::new();
     PATTERNS.get_or_init(|| {
         let specs: &[(&str, &str)] = &[
-            ("OpenAI project key", r"sk-proj-[A-Za-z0-9_\-]{20,}"),
-            ("OpenAI secret key", r"sk-[A-Za-z0-9]{20,}"),
-            ("Anthropic key", r"sk-ant-[A-Za-z0-9_\-]{20,}"),
-            ("GitHub PAT", r"ghp_[A-Za-z0-9]{20,}"),
-            ("GitHub fine-grained PAT", r"github_pat_[A-Za-z0-9_]{20,}"),
-            ("AWS access key", r"AKIA[0-9A-Z]{16}"),
-            ("Stripe live key", r"sk_live_[A-Za-z0-9]{16,}"),
-            ("Resend key", r"\bre_[A-Za-z0-9]{16,}"),
+            ("OpenAI project key", r"\bsk-proj-[A-Za-z0-9_\-]{20,}"),
+            ("OpenAI service key", r"\bsk-svcacct-[A-Za-z0-9_\-]{20,}"),
+            ("OpenAI admin key", r"\bsk-admin-[A-Za-z0-9_\-]{20,}"),
+            ("OpenAI secret key", r"\bsk-[A-Za-z0-9]{20,}"),
+            ("Anthropic key", r"\bsk-ant-[A-Za-z0-9_\-]{20,}"),
+            ("OpenRouter key", r"\bsk-or-v1-[A-Za-z0-9]{20,}"),
+            ("GitHub PAT", r"\bghp_[A-Za-z0-9]{20,}"),
+            ("GitHub OAuth token", r"\bgho_[A-Za-z0-9]{20,}"),
+            ("GitHub user token", r"\bghu_[A-Za-z0-9]{20,}"),
+            ("GitHub server token", r"\bghs_[A-Za-z0-9]{20,}"),
+            ("GitHub refresh token", r"\bghr_[A-Za-z0-9]{20,}"),
+            ("GitHub fine-grained PAT", r"\bgithub_pat_[A-Za-z0-9_]{20,}"),
+            ("AWS access key", r"\bAKIA[0-9A-Z]{16}\b"),
+            ("AWS temporary key", r"\bASIA[0-9A-Z]{16}\b"),
+            ("Stripe live key", r"\bsk_live_[A-Za-z0-9]{16,}"),
+            ("Resend key", r"\bre_[A-Za-z0-9]{8}_[A-Za-z0-9]{24}\b"),
             ("Supabase key", r"\bsbp_[A-Za-z0-9]{16,}"),
             ("Firecrawl key", r"\bfc-[A-Za-z0-9]{16,}"),
-            ("Google API key", r"AIza[0-9A-Za-z_\-]{20,}"),
+            ("Google API key", r"\bAIza[0-9A-Za-z_\-]{20,}"),
+            ("Slack token", r"\bxox[baprs]-[A-Za-z0-9-]{10,}"),
+            ("Hugging Face token", r"\bhf_[A-Za-z0-9]{20,}"),
+            ("NVIDIA key", r"\bnvapi-[A-Za-z0-9_\-]{20,}"),
+            ("Groq key", r"\bgsk_[A-Za-z0-9]{20,}"),
+            ("xAI key", r"\bxai-[A-Za-z0-9]{20,}"),
+            ("Bearer token", r"\bBearer\s+[A-Za-z0-9\-._~+/]+=*"),
             (
-                "Private key header",
-                r"-----BEGIN (?:RSA |OPENSSH |EC |DSA )?PRIVATE KEY-----",
+                "Private key block",
+                r"-----BEGIN (?:RSA |OPENSSH |EC |DSA )?PRIVATE KEY-----[\s\S]*?-----END (?:RSA |OPENSSH |EC |DSA )?PRIVATE KEY-----",
             ),
         ];
         specs
@@ -178,8 +192,46 @@ fn scan_text(
     text: &str,
     findings: &mut Vec<SecretFinding>,
 ) {
-    for (index, line) in text.lines().enumerate() {
-        for pattern in patterns() {
+    scan_text_at(tool, surface, path, text, 1, findings);
+}
+
+fn scan_text_at(
+    tool: &str,
+    surface: &str,
+    path: &Path,
+    text: &str,
+    start_line: u32,
+    findings: &mut Vec<SecretFinding>,
+) {
+    for pattern in patterns() {
+        if pattern.provider == "Private key block" {
+            for matched in pattern.regex.find_iter(text) {
+                let value = matched.as_str();
+                let line = start_line
+                    + text[..matched.start()]
+                        .bytes()
+                        .filter(|byte| *byte == b'\n')
+                        .count() as u32;
+                findings.push(SecretFinding {
+                    id: format!(
+                        "{}:{}:{}:{}",
+                        surface,
+                        display_path(path),
+                        line,
+                        findings.len()
+                    ),
+                    surface: surface.to_string(),
+                    tool: tool.to_string(),
+                    provider: pattern.provider.to_string(),
+                    path: display_path(path),
+                    line,
+                    masked: mask(value),
+                    remediation: remediation_for(tool),
+                });
+            }
+            continue;
+        }
+        for (index, line) in text.lines().enumerate() {
             for matched in pattern.regex.find_iter(line) {
                 let value = matched.as_str();
                 if looks_like_placeholder(value) {
@@ -190,14 +242,14 @@ fn scan_text(
                         "{}:{}:{}:{}",
                         surface,
                         display_path(path),
-                        index + 1,
+                        start_line + index as u32,
                         findings.len()
                     ),
                     surface: surface.to_string(),
                     tool: tool.to_string(),
                     provider: pattern.provider.to_string(),
                     path: display_path(path),
-                    line: (index + 1) as u32,
+                    line: start_line + index as u32,
                     masked: mask(value),
                     remediation: remediation_for(tool),
                 });
@@ -266,7 +318,9 @@ fn scan_file(state: &mut ScanState, tool: &str, surface: &str, path: &Path, repo
 }
 
 fn git_output(project: &Path, args: &[&str]) -> Result<String, String> {
-    let output = Command::new("git")
+    let mut command = Command::new("git");
+    crate::procutil::hide_window(&mut command);
+    let output = command
         .arg("-C")
         .arg(project)
         .args(args)
@@ -290,11 +344,11 @@ fn scan_git(project: &Path, state: &mut ScanState) {
         return;
     }
     for args in [
-        ["diff", "--no-color", "--"].as_slice(),
-        ["diff", "--cached", "--no-color", "--"].as_slice(),
+        ["diff", "--no-color", "-U0", "--"].as_slice(),
+        ["diff", "--cached", "--no-color", "-U0", "--"].as_slice(),
     ] {
         match git_output(project, args) {
-            Ok(diff) => scan_text("Git", "git_diff", project, &diff, &mut state.findings),
+            Ok(diff) => scan_added_diff(project, &diff, &mut state.findings),
             Err(warning) => state.warnings.push(warning),
         }
     }
@@ -306,6 +360,45 @@ fn scan_git(project: &Path, state: &mut ScanState) {
             }
         }
         Err(warning) => state.warnings.push(warning),
+    }
+    match git_output(project, &["ls-files", "--others", "--exclude-standard"]) {
+        Ok(listed) => {
+            for relative in listed.lines().filter(|line| !line.is_empty()) {
+                let path = project.join(relative);
+                scan_file(state, "Git", "untracked_file", &path, false);
+            }
+        }
+        Err(warning) => state.warnings.push(warning),
+    }
+}
+
+fn scan_added_diff(project: &Path, diff: &str, findings: &mut Vec<SecretFinding>) {
+    let mut current = project.to_path_buf();
+    let mut new_line = 1u32;
+    for line in diff.lines() {
+        if let Some(path) = line.strip_prefix("+++ b/") {
+            current = project.join(path);
+            continue;
+        }
+        if let Some(header) = line.strip_prefix("@@") {
+            if let Some(plus) = header.split('+').nth(1) {
+                new_line = plus
+                    .split(|ch: char| !ch.is_ascii_digit())
+                    .next()
+                    .and_then(|value| value.parse().ok())
+                    .unwrap_or(1);
+            }
+            continue;
+        }
+        if let Some(added) = line.strip_prefix('+') {
+            if added.starts_with("++") {
+                continue;
+            }
+            scan_text_at("Git", "git_diff", &current, added, new_line, findings);
+            new_line = new_line.saturating_add(1);
+        } else if !line.starts_with('-') && !line.starts_with('\\') {
+            new_line = new_line.saturating_add(1);
+        }
     }
 }
 
@@ -323,7 +416,7 @@ pub fn scan(project_path: Option<String>) -> Result<SecretScanReport, String> {
 
     let project = match project_path {
         Some(raw) if !raw.trim().is_empty() => PathBuf::from(raw),
-        _ => std::env::current_dir().unwrap_or_else(|_| PathBuf::from(r"D:\unclog")),
+        _ => std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
     };
     if project.is_dir() {
         for (tool, surface, path) in project_targets(&project) {
@@ -377,7 +470,7 @@ mod tests {
     use std::io::Write;
 
     fn tmp_dir() -> PathBuf {
-        let dir = PathBuf::from(r"D:\unclog\.test-tmp\secrets");
+        let dir = crate::datadir::test_tmp("secrets");
         let _ = fs::create_dir_all(&dir);
         dir
     }
@@ -412,7 +505,7 @@ mod tests {
         scan_text(
             "Project",
             "project_file",
-            Path::new(r"D:\unclog\.test-tmp\secrets\none.txt"),
+            Path::new("none.txt"),
             "id=550e8400-e29b-41d4-a716-446655440000\ncommit=0123456789abcdef0123456789abcdef01234567\n",
             &mut findings,
         );
@@ -424,5 +517,29 @@ mod tests {
         let scrubbed = scrub("token sk-ant-abcdefghijklmnopqrstuvwxyz1234");
         assert!(scrubbed.contains("[REDACTED_ANTHROPIC_KEY]"));
         assert!(!scrubbed.contains("abcdefghijklmnopqrstuvwxyz1234"));
+    }
+
+    #[test]
+    fn redacts_entire_private_key_block() {
+        let text = "-----BEGIN PRIVATE KEY-----\nSECRETMATERIALHERE\n-----END PRIVATE KEY-----";
+        let scrubbed = scrub(text);
+        assert!(scrubbed.contains("[REDACTED_PRIVATE_KEY_BLOCK]"));
+        assert!(!scrubbed.contains("SECRETMATERIALHERE"));
+    }
+
+    #[test]
+    fn detects_resend_and_github_oauth_tokens() {
+        let mut findings = Vec::new();
+        scan_text(
+            "Project",
+            "project_file",
+            Path::new("keys.env"),
+            "RESEND=re_abcdefgh_abcdefghijklmnopqrstuvwx\nGH=gho_abcdefghijklmnopqrstuvwxyz1234\n",
+            &mut findings,
+        );
+        assert!(findings.iter().any(|item| item.provider == "Resend key"));
+        assert!(findings
+            .iter()
+            .any(|item| item.provider == "GitHub OAuth token"));
     }
 }

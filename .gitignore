@@ -16,6 +16,9 @@ web/dist/
 *.sqlite-shm
 *.sqlite-wal
 *.log
+*.unclog.bak
+*.db
+*.zst
 
 # Local test scratch folders (kept on D:)
 .test-tmp/

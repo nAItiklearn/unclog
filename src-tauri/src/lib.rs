@@ -1,4 +1,6 @@
 pub mod compress;
+pub mod datadir;
+pub mod procutil;
 pub mod quota;
 pub mod relocator;
 pub mod rulesync;
@@ -168,9 +170,14 @@ fn cleanup_outcome_with_quarantine(
 }
 
 fn quarantine_vault_dir() -> Result<PathBuf, String> {
-    let local =
-        std::env::var_os("LOCALAPPDATA").ok_or_else(|| "LOCALAPPDATA is not set".to_string())?;
-    Ok(PathBuf::from(local).join("Unclog").join("quarantine"))
+    datadir::quarantine_dir()
+}
+
+fn project_or_cwd(project_path: Option<String>) -> PathBuf {
+    project_path
+        .filter(|path| !path.trim().is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")))
 }
 
 fn load_quarantine_from_disk() -> Result<Vec<QuarantineEntry>, String> {
@@ -752,10 +759,7 @@ fn scan_quota_burn(project_path: Option<String>) -> Result<QuotaBurnReport, Stri
 
 #[tauri::command(async)]
 fn create_snapshot(project_path: Option<String>) -> Result<SnapshotInfo, String> {
-    let project = project_path
-        .filter(|p| !p.trim().is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(r"D:\unclog"));
+    let project = project_or_cwd(project_path);
     timemachine::create(&project)
 }
 
@@ -769,73 +773,49 @@ fn preview_snapshot_restore(
     snapshot_id: String,
     project_path: Option<String>,
 ) -> Result<Vec<String>, String> {
-    let project = project_path
-        .filter(|p| !p.trim().is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(r"D:\unclog"));
+    let project = project_or_cwd(project_path);
     timemachine::preview_restore(&snapshot_id, &project)
 }
 
 #[tauri::command(async)]
 fn restore_snapshot(snapshot_id: String, project_path: Option<String>) -> Result<u32, String> {
-    let project = project_path
-        .filter(|p| !p.trim().is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(r"D:\unclog"));
-    timemachine::restore_to(&snapshot_id, &project)
+    let project = project_or_cwd(project_path);
+    timemachine::restore_to(&snapshot_id, &project, None)
 }
 
 #[tauri::command]
 fn list_worktrees(project_path: Option<String>) -> Result<Vec<WorktreeInfo>, String> {
-    let project = project_path
-        .filter(|p| !p.trim().is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(r"D:\unclog"));
+    let project = project_or_cwd(project_path);
     worktrees::list(&project)
 }
 
 #[tauri::command]
 fn preview_worktree(project_path: Option<String>, name: String) -> Result<String, String> {
-    let project = project_path
-        .filter(|p| !p.trim().is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(r"D:\unclog"));
+    let project = project_or_cwd(project_path);
     worktrees::preview_create(&project, &name)
 }
 
 #[tauri::command]
 fn worktree_overlap_warning(project_path: Option<String>) -> Result<String, String> {
-    let project = project_path
-        .filter(|p| !p.trim().is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(r"D:\unclog"));
+    let project = project_or_cwd(project_path);
     Ok(worktrees::overlap_warning(&project))
 }
 
 #[tauri::command(async)]
 fn create_worktree(project_path: Option<String>, name: String) -> Result<WorktreeInfo, String> {
-    let project = project_path
-        .filter(|p| !p.trim().is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(r"D:\unclog"));
+    let project = project_or_cwd(project_path);
     worktrees::create(&project, &name)
 }
 
 #[tauri::command]
 fn preview_rules_sync(project_path: Option<String>) -> Result<Vec<SyncPreview>, String> {
-    let project = project_path
-        .filter(|p| !p.trim().is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(r"D:\unclog"));
+    let project = project_or_cwd(project_path);
     rulesync::preview(&project)
 }
 
 #[tauri::command(async)]
 fn apply_rules_sync(project_path: Option<String>) -> Result<Vec<String>, String> {
-    let project = project_path
-        .filter(|p| !p.trim().is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(r"D:\unclog"));
+    let project = project_or_cwd(project_path);
     rulesync::apply_to(&project)
 }
 
@@ -852,6 +832,25 @@ fn apply_lzx_compress(path: String) -> Result<String, String> {
 #[tauri::command(async)]
 fn undo_lzx_compress(path: String) -> Result<String, String> {
     compress::decompress(Path::new(&path))
+}
+
+#[tauri::command]
+fn get_data_dir() -> Result<String, String> {
+    datadir::data_dir().map(|path| path.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+fn set_data_dir(path: String) -> Result<String, String> {
+    datadir::set_data_dir(Path::new(&path)).map(|value| value.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+fn snapshot_file_diff(
+    snapshot_id: String,
+    project_path: Option<String>,
+    relative: String,
+) -> Result<String, String> {
+    timemachine::file_diff(&snapshot_id, &project_or_cwd(project_path), &relative)
 }
 
 #[tauri::command]
@@ -902,7 +901,7 @@ fn export_diagnostic_log(
         if !user.is_empty() {
             s = s.replace(&user, "<REDACTED_USER>");
         }
-        s
+        secrets::scrub(&s)
     };
 
     let mut lines = vec![
@@ -988,6 +987,9 @@ pub fn run() {
             preview_lzx_compress,
             apply_lzx_compress,
             undo_lzx_compress,
+            get_data_dir,
+            set_data_dir,
+            snapshot_file_diff,
             read_wslconfig,
             read_wsl_ram,
         ])

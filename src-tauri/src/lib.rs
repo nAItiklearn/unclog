@@ -173,11 +173,12 @@ fn quarantine_vault_dir() -> Result<PathBuf, String> {
     datadir::quarantine_dir()
 }
 
-fn project_or_cwd(project_path: Option<String>) -> PathBuf {
-    project_path
+fn project_or_cwd(project_path: Option<String>) -> Result<PathBuf, String> {
+    let raw = project_path
         .filter(|path| !path.trim().is_empty())
         .map(PathBuf::from)
-        .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")))
+        .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    safety::paths::checked(&raw).map_err(|e| format!("Project path blocked: {e}"))
 }
 
 fn load_quarantine_from_disk() -> Result<Vec<QuarantineEntry>, String> {
@@ -714,12 +715,14 @@ fn execute_relocation(request: RelocationRequest) -> Result<RelocationResult, St
 
 #[tauri::command(async)]
 fn scan_secrets(project_path: Option<String>) -> Result<SecretScanReport, String> {
-    secrets::scan(project_path)
+    let project = project_or_cwd(project_path)?;
+    secrets::scan(Some(project.to_string_lossy().into_owned()))
 }
 
 #[tauri::command(async)]
 fn scan_token_tax(project_path: Option<String>) -> Result<TokenTaxReport, String> {
-    tokenxray::scan(project_path)
+    let project = project_or_cwd(project_path)?;
+    tokenxray::scan(Some(project.to_string_lossy().into_owned()))
 }
 
 #[tauri::command]
@@ -749,17 +752,19 @@ fn search_sessions(query: String) -> Result<Vec<SessionHit>, String> {
 
 #[tauri::command(async)]
 fn generate_handoff(project_path: Option<String>) -> Result<HandoffBrief, String> {
-    sessions::handoff(project_path)
+    let project = project_or_cwd(project_path)?;
+    sessions::handoff(Some(project.to_string_lossy().into_owned()))
 }
 
 #[tauri::command(async)]
 fn scan_quota_burn(project_path: Option<String>) -> Result<QuotaBurnReport, String> {
-    quota::scan(project_path)
+    let project = project_or_cwd(project_path)?;
+    quota::scan(Some(project.to_string_lossy().into_owned()))
 }
 
 #[tauri::command(async)]
 fn create_snapshot(project_path: Option<String>) -> Result<SnapshotInfo, String> {
-    let project = project_or_cwd(project_path);
+    let project = project_or_cwd(project_path)?;
     timemachine::create(&project)
 }
 
@@ -773,49 +778,49 @@ fn preview_snapshot_restore(
     snapshot_id: String,
     project_path: Option<String>,
 ) -> Result<Vec<String>, String> {
-    let project = project_or_cwd(project_path);
+    let project = project_or_cwd(project_path)?;
     timemachine::preview_restore(&snapshot_id, &project)
 }
 
 #[tauri::command(async)]
 fn restore_snapshot(snapshot_id: String, project_path: Option<String>) -> Result<u32, String> {
-    let project = project_or_cwd(project_path);
+    let project = project_or_cwd(project_path)?;
     timemachine::restore_to(&snapshot_id, &project, None)
 }
 
 #[tauri::command]
 fn list_worktrees(project_path: Option<String>) -> Result<Vec<WorktreeInfo>, String> {
-    let project = project_or_cwd(project_path);
+    let project = project_or_cwd(project_path)?;
     worktrees::list(&project)
 }
 
 #[tauri::command]
 fn preview_worktree(project_path: Option<String>, name: String) -> Result<String, String> {
-    let project = project_or_cwd(project_path);
+    let project = project_or_cwd(project_path)?;
     worktrees::preview_create(&project, &name)
 }
 
 #[tauri::command]
 fn worktree_overlap_warning(project_path: Option<String>) -> Result<String, String> {
-    let project = project_or_cwd(project_path);
+    let project = project_or_cwd(project_path)?;
     Ok(worktrees::overlap_warning(&project))
 }
 
 #[tauri::command(async)]
 fn create_worktree(project_path: Option<String>, name: String) -> Result<WorktreeInfo, String> {
-    let project = project_or_cwd(project_path);
+    let project = project_or_cwd(project_path)?;
     worktrees::create(&project, &name)
 }
 
 #[tauri::command]
 fn preview_rules_sync(project_path: Option<String>) -> Result<Vec<SyncPreview>, String> {
-    let project = project_or_cwd(project_path);
+    let project = project_or_cwd(project_path)?;
     rulesync::preview(&project)
 }
 
 #[tauri::command(async)]
 fn apply_rules_sync(project_path: Option<String>) -> Result<Vec<String>, String> {
-    let project = project_or_cwd(project_path);
+    let project = project_or_cwd(project_path)?;
     rulesync::apply_to(&project)
 }
 
@@ -850,7 +855,7 @@ fn snapshot_file_diff(
     project_path: Option<String>,
     relative: String,
 ) -> Result<String, String> {
-    timemachine::file_diff(&snapshot_id, &project_or_cwd(project_path), &relative)
+    timemachine::file_diff(&snapshot_id, &project_or_cwd(project_path)?, &relative)
 }
 
 #[tauri::command]

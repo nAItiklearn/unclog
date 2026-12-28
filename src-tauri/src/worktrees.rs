@@ -52,8 +52,13 @@ fn info_for(path: String, branch: String) -> WorktreeInfo {
     }
 }
 
+fn checked_project(project: &Path) -> Result<std::path::PathBuf, String> {
+    crate::safety::paths::checked(project).map_err(|e| format!("Project path blocked: {e}"))
+}
+
 pub fn list(project: &Path) -> Result<Vec<WorktreeInfo>, String> {
-    let text = git(project, &["worktree", "list", "--porcelain"])?;
+    let project = checked_project(project)?;
+    let text = git(&project, &["worktree", "list", "--porcelain"])?;
     let mut out = Vec::new();
     let mut path = String::new();
     let mut branch = String::new();
@@ -88,6 +93,7 @@ fn dest_for(name: &str) -> Result<PathBuf, String> {
 }
 
 pub fn preview_create(project: &Path, name: &str) -> Result<String, String> {
+    let project = checked_project(project)?;
     let dest = dest_for(name)?;
     let env_files: Vec<String> = [".env", ".env.local"]
         .into_iter()
@@ -111,19 +117,22 @@ pub fn preview_create(project: &Path, name: &str) -> Result<String, String> {
 }
 
 pub fn overlap_warning(project: &Path) -> String {
+    let shown = checked_project(project)
+        .map(|path| path.display().to_string())
+        .unwrap_or_else(|_| "this project".to_string());
     format!(
-        "If Cursor and Codex are both editing {}, create a worktree before starting the second agent.",
-        project.display()
+        "If Cursor and Codex are both editing {shown}, create a worktree before starting the second agent."
     )
 }
 
 pub fn create(project: &Path, name: &str) -> Result<WorktreeInfo, String> {
+    let project = checked_project(project)?;
     let dest = dest_for(name)?;
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
     git(
-        project,
+        &project,
         &[
             "worktree",
             "add",

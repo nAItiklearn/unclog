@@ -92,6 +92,13 @@ fn validate_parent(target: &Path, create: bool) -> io::Result<()> {
             fs::create_dir(&current)?;
         }
         paths::checked(&current)?;
+        if current
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.eq_ignore_ascii_case("UnclogData"))
+        {
+            crate::safety::acl::ensure_private_dir(&current)?;
+        }
     }
     if target.try_exists()? {
         return Err(io::ErrorKind::AlreadyExists.into());

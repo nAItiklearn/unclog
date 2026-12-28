@@ -23,14 +23,14 @@ Unclog is completely free, every feature unlocked, fully local, and fully open s
 - [ ] 8. Disk Reclaim upgrades, WSL2 manager, drive relocation, and native NTFS LZX compression
 
 ### Audit follow-up (Dec 28, 2026)
-An audit of `main` at `ed118bc` found the eight features present but incomplete or unsafe. Safety work started: Gemini `tmp` is no longer a green cache, Time Machine restore is bound to the original project, rules sync fails closed on unreadable files, secret patterns and private-key redaction were expanded, LZX uses `paths.rs` and measures on-disk size, quarantine moved into the Unclog data folder, and laptop-hardcoded project defaults were removed from production IPC. Remaining work is listed in the coordinator report. Live notes with personal paths stay out of this file.
+An audit of `main` at `ed118bc` found the eight features present but incomplete or unsafe. Safety work started: Gemini `tmp` is no longer a green cache, Time Machine restore is bound to the original project, rules sync fails closed on unreadable files, secret patterns and private-key redaction were expanded, LZX uses `paths.rs` and measures on-disk size, quarantine moved into the Unclog data folder, and laptop-hardcoded project defaults were removed from production IPC. The Unclog data folder is now owner-checked, junction-checked, and locked to the current user plus SYSTEM. IPC project paths are canonicalized before restore, rules sync, worktrees, and scans. Remaining work is listed in the coordinator report. Live notes with personal paths stay out of this file.
 
 ### Live verification log
 Earlier live notes with personal home paths and session ids were removed from this tracked file. Future live-test notes stay in an ignored local file.
 - Dec 28, 2026: native scan, secret scan, token tax, session index, quota, snapshot preview, worktree preview, rules preview, LZX preview, and cleanup preview ran through real IPC. Destructive actions on real tool data were not applied except the user-confirmed C: cache cleanup.
 - Confirmed C: cache cleanup deleted only preview-safe green caches. Running-tool folders, sessions, auth files, and a permission-denied Cargo source cache were skipped. Quarantine stayed empty because the cleaned items were green direct-delete.
 - Windsurf MCP/sessions, Gemini CLI tmp chats, and WSL compact/move remain unverified on this laptop because those files or distros are missing.
-- After the safety pass: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` (47 passed), `npx tsc --noEmit`, and `npm run build`.
+- After the safety pass: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` (49 passed), `npx tsc --noEmit`, and `npm run build`.
 
 ---
 

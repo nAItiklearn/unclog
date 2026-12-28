@@ -1,9 +1,10 @@
 use crate::safety::paths;
 use serde::{Deserialize, Serialize};
+#[cfg(not(test))]
+use std::sync::Mutex;
 use std::{
     fs,
     path::{Path, PathBuf},
-    sync::Mutex,
 };
 
 #[cfg(test)]
@@ -11,6 +12,7 @@ thread_local! {
     static TEST_DATA: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
 }
 
+#[cfg(not(test))]
 static CACHED: Mutex<Option<PathBuf>> = Mutex::new(None);
 
 #[derive(Serialize, Deserialize, Default)]
@@ -23,15 +25,37 @@ fn settings_path() -> Result<PathBuf, String> {
     Ok(PathBuf::from(local).join("Unclog").join("settings.json"))
 }
 
+#[cfg(not(test))]
+fn usable_existing_dir(path: &Path) -> bool {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return false;
+    };
+    if !meta.is_dir()
+        || crate::safety::paths::blocked(std::os::windows::fs::MetadataExt::file_attributes(&meta))
+    {
+        return false;
+    }
+    crate::safety::acl::owned_by_current_user(path).unwrap_or(false)
+}
+
+#[cfg(not(test))]
 fn default_data_dir() -> Result<PathBuf, String> {
     let existing = PathBuf::from(r"D:\UnclogData");
-    if existing.is_dir() {
+    if usable_existing_dir(&existing) {
         return Ok(existing);
     }
     let local = std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA is not set")?;
     Ok(PathBuf::from(local).join("Unclog"))
 }
 
+#[cfg(not(test))]
+fn adopt_data_dir(path: PathBuf) -> Result<PathBuf, String> {
+    crate::safety::acl::ensure_private_dir(&path)
+        .map_err(|e| format!("Unclog data folder is not private: {e}"))?;
+    Ok(path)
+}
+
+#[cfg(not(test))]
 fn read_settings() -> SettingsFile {
     let Ok(path) = settings_path() else {
         return SettingsFile::default();
@@ -44,39 +68,45 @@ fn read_settings() -> SettingsFile {
 
 pub fn data_dir() -> Result<PathBuf, String> {
     #[cfg(test)]
-    if let Some(path) = TEST_DATA.with(|slot| slot.borrow().clone()) {
-        fs::create_dir_all(&path).map_err(|e| e.to_string())?;
-        return Ok(path);
-    }
-    if let Ok(guard) = CACHED.lock() {
-        if let Some(path) = guard.clone() {
+    {
+        if let Some(path) = TEST_DATA.with(|slot| slot.borrow().clone()) {
+            fs::create_dir_all(&path).map_err(|e| e.to_string())?;
             return Ok(path);
         }
+        Ok(test_tmp("default-data"))
     }
-    if let Some(raw) = std::env::var_os("UNCLOG_DATA_DIR") {
-        let path = PathBuf::from(raw);
-        fs::create_dir_all(&path).map_err(|e| e.to_string())?;
-        return Ok(path);
+    #[cfg(not(test))]
+    {
+        if let Ok(guard) = CACHED.lock() {
+            if let Some(path) = guard.clone() {
+                return Ok(path);
+            }
+        }
+        if let Some(raw) = std::env::var_os("UNCLOG_DATA_DIR") {
+            return adopt_data_dir(PathBuf::from(raw));
+        }
+        let path = read_settings()
+            .data_dir
+            .filter(|value| !value.trim().is_empty())
+            .map(PathBuf::from)
+            .map(Ok)
+            .unwrap_or_else(default_data_dir)?;
+        let path = adopt_data_dir(path)?;
+        if let Ok(mut guard) = CACHED.lock() {
+            *guard = Some(path.clone());
+        }
+        Ok(path)
     }
-    let path = read_settings()
-        .data_dir
-        .filter(|value| !value.trim().is_empty())
-        .map(PathBuf::from)
-        .map(Ok)
-        .unwrap_or_else(default_data_dir)?;
-    fs::create_dir_all(&path).map_err(|e| e.to_string())?;
-    if let Ok(mut guard) = CACHED.lock() {
-        *guard = Some(path.clone());
-    }
-    Ok(path)
 }
 
 pub fn set_data_dir(path: &Path) -> Result<PathBuf, String> {
-    let checked = paths::checked(path).map_err(|e| format!("Invalid data folder: {e}"))?;
-    if !checked.is_dir() && path.exists() {
+    if path.exists() && !path.is_dir() {
         return Err("Unclog data path must be a folder.".to_string());
     }
     fs::create_dir_all(path).map_err(|e| e.to_string())?;
+    let checked = paths::checked(path).map_err(|e| format!("Invalid data folder: {e}"))?;
+    crate::safety::acl::ensure_private_dir(&checked)
+        .map_err(|e| format!("Unclog data folder is not private: {e}"))?;
     let settings = settings_path()?;
     if let Some(parent) = settings.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -91,10 +121,11 @@ pub fn set_data_dir(path: &Path) -> Result<PathBuf, String> {
     )
     .map_err(|e| e.to_string())?;
     fs::rename(&tmp, &settings).map_err(|e| e.to_string())?;
+    #[cfg(not(test))]
     if let Ok(mut guard) = CACHED.lock() {
         *guard = Some(path.to_path_buf());
     }
-    Ok(path.to_path_buf())
+    Ok(checked)
 }
 
 pub fn join(name: &str) -> Result<PathBuf, String> {

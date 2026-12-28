@@ -169,10 +169,7 @@ pub fn relocate(key: &str, letter: char, allow_unprotected: bool) -> io::Result<
     }
     locks::probe(&home, &src)?;
     let base = PathBuf::from(format!(r"{letter}:\UnclogData"));
-    if !base.try_exists()? {
-        fs::create_dir(&base)?
-    }
-    let base = paths::checked(&base)?;
+    let base = crate::safety::acl::ensure_private_dir(&base)?;
     let dest = base.join(name);
     if dest.try_exists()? {
         return Err(io::ErrorKind::AlreadyExists.into());

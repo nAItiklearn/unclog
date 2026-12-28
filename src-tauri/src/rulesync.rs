@@ -136,6 +136,8 @@ fn backup_existing(path: &Path) -> Result<(), String> {
 }
 
 pub fn preview(project: &Path) -> Result<Vec<SyncPreview>, String> {
+    let project =
+        crate::safety::paths::checked(project).map_err(|e| format!("Project path blocked: {e}"))?;
     let master = project.join("AGENTS.md");
     if !master.exists() {
         return Err("Master AGENTS.md is missing.".to_string());
@@ -145,7 +147,7 @@ pub fn preview(project: &Path) -> Result<Vec<SyncPreview>, String> {
     for target in targets() {
         let path = project.join(target);
         let existing = read_existing(&path)?;
-        let next = next_contents(project, target, &body)?;
+        let next = next_contents(&project, target, &body)?;
         let action = if !path.exists() {
             "create"
         } else if existing == next {
@@ -178,7 +180,9 @@ pub fn preview(project: &Path) -> Result<Vec<SyncPreview>, String> {
 }
 
 pub fn apply_to(project: &Path) -> Result<Vec<String>, String> {
-    let preview = preview(project)?;
+    let project =
+        crate::safety::paths::checked(project).map_err(|e| format!("Project path blocked: {e}"))?;
+    let preview = preview(&project)?;
     let master = fs::read_to_string(project.join("AGENTS.md")).map_err(|e| e.to_string())?;
     let mut written = Vec::new();
     for item in preview {
@@ -187,7 +191,7 @@ pub fn apply_to(project: &Path) -> Result<Vec<String>, String> {
         }
         let path = Path::new(&item.target);
         let relative = path
-            .strip_prefix(project)
+            .strip_prefix(&project)
             .ok()
             .and_then(|value| value.to_str())
             .ok_or("Rules sync target escaped the project.")?;
@@ -199,7 +203,7 @@ pub fn apply_to(project: &Path) -> Result<Vec<String>, String> {
             continue;
         }
         backup_existing(path)?;
-        atomic_write(path, &next_contents(project, relative, &master)?)?;
+        atomic_write(path, &next_contents(&project, relative, &master)?)?;
         written.push(path.to_string_lossy().into_owned());
     }
     Ok(written)

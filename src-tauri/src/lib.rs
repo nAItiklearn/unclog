@@ -1,6 +1,7 @@
 pub mod relocator;
 pub mod safety;
 pub mod scanner;
+pub mod secrets;
 pub mod types;
 
 use chrono::Utc;
@@ -219,10 +220,9 @@ fn refresh_rules() -> Result<RulesRefreshResult, String> {
         current_version: bundle.version,
         updated: false,
         signature_verified: bundle.signature.is_some(),
-        source: "bundled-manifest (Ed25519 remote sync activates in v1.0)".to_string(),
-        message:
-            "Using verified bundled v0.1 rules manifest. Remote signed refresh is ready for v1.0."
-                .to_string(),
+        source: "bundled-local-manifest".to_string(),
+        message: "Using the bundled local rules manifest. Unclog does not download rules or send data over the internet."
+            .to_string(),
     })
 }
 
@@ -699,6 +699,11 @@ fn execute_relocation(request: RelocationRequest) -> Result<RelocationResult, St
 }
 
 #[tauri::command(async)]
+fn scan_secrets(project_path: Option<String>) -> Result<SecretScanReport, String> {
+    secrets::scan(project_path)
+}
+
+#[tauri::command(async)]
 fn export_diagnostic_log(
     state: tauri::State<'_, AppState>,
 ) -> Result<DiagnosticExportResult, String> {
@@ -718,7 +723,7 @@ fn export_diagnostic_log(
     };
 
     let mut lines = vec![
-        "Unclog Diagnostic Report — v0.1.0 Free Beta".to_string(),
+        "Unclog Diagnostic Report — fully local, fully free".to_string(),
         format!("Generated: {}", Utc::now().to_rfc3339()),
         format!(
             "Rules Version: {} (schema v{})",
@@ -778,6 +783,7 @@ pub fn run() {
             execute_relocation,
             discard_relocation_rollback,
             export_diagnostic_log,
+            scan_secrets,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Unclog desktop application");

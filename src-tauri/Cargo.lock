@@ -3500,6 +3500,7 @@ dependencies = [
  "chrono",
  "jwalk",
  "rayon",
+ "regex",
  "serde",
  "serde_json",
  "sysinfo",

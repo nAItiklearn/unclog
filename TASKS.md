@@ -1,6 +1,35 @@
-# TASKS.md: Unclog v0.1 Free Beta Build Tracker
+# TASKS.md: Unclog Free Local Open Source Tracker
 
 Check off items (`- [x]`) only after running all verification commands in `AGENTS.md` (`cargo clippy`, `cargo test`, `tsc --noEmit`, `npm run build`).
+
+Unclog is completely free, every feature unlocked, fully local, and fully open source (MIT). There are no paywalls, Pro tiers, license keys, payment code, accounts, telemetry, or cloud uploads.
+
+---
+
+## Current product direction (Dec 28, 2026)
+- [x] Rewrite `unclog-spec.md`, `unclog-next-version-spec.md`, `AGENTS.md`, `TASKS.md`, and `README.md` for the free local open source product.
+- [x] Add MIT `LICENSE`.
+- [x] Remove production mock/preview IPC data. The desktop app now requires real Tauri IPC.
+- [x] Keep `LicenseTier` as `Free` only.
+
+## Next version features (implement and verify in this order)
+- [x] 1. Secret and Key Leak Shield across all AI configs
+- [ ] 2. Hidden Token Tax X Ray and MCP profiles
+- [ ] 3. Cross Agent Handoff and unified local session search
+- [ ] 4. 5 Hour Quota Burn Radar and runaway loop alerts
+- [ ] 5. Agent Time Machine snapshots and restore
+- [ ] 6. Parallel Agent Worktree Studio
+- [ ] 7. Unified Rules, Skills and Ignore Sync
+- [ ] 8. Disk Reclaim upgrades, WSL2 manager, drive relocation, and native NTFS LZX compression
+
+### Live verification log
+- Dec 28, 2026 14:47 IST: `cargo tauri dev` launched the native Unclog window. Live `C:` scan reported 13.2 GB reclaimable. Compared with real folders: `C:\Users\Lenovo\.codex\sessions` 297.7 MB, `C:\Users\Lenovo\.codex\.tmp` 63.4 MB, VS Code `CachedExtensionVSIXs` about 1.92 GB. OpenCode snapshot scanner size 8.22 GB vs recursive 8,414.9 MB is consistent with hardlink-aware unique size.
+- Secret Shield live IPC scan of this laptop: 8 files scanned, 0 known provider keys, missing `C:\Users\Lenovo\.claude\.mcp.json` and Windsurf `mcp_config.json`. Independent prefix grep of Cursor, Codex, Claude, OpenCode, VS Code, and Gemini configs found no matching live keys. Console errors: 0.
+- Windsurf MCP config is not installed at the spec path on this laptop, so Windsurf secret scanning is not marked verified.
+- BitLocker labels stay `unknown` without administrator rights. `manage-bde` is denied in this session. This is expected for a zero-admin daily app.
+- Checks: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` (29 passed), `npx tsc --noEmit`, `npm run build`.
+
+---
 
 ---
 
@@ -16,7 +45,7 @@ Check off items (`- [x]`) only after running all verification commands in `AGENT
   - `RelocationPlan` / `RelocationResult` (Tier 1 env var moves & WSL2 VHDX compact/move, dry-run preview)
   - `WslDistroInfo` (name, vhdx path, current size, reclaimable estimate)
   - `RuleDefinition` / `RulesBundle` (version, signature field, rules array)
-  - `LicenseTier` (`FreeBeta`, `Free`, `Pro`)
+  - `LicenseTier` (`Free`)
 - [x] **[Cursor]** Create initial `rules/rules.json` covering Cursor, VS Code, Claude Code, Codex, Windsurf, Ollama, HuggingFace, Cargo, npm/pnpm/yarn, pip/uv, Docker/WSL2 caches per `unclog-spec.md`.
 
 ---
@@ -43,7 +72,7 @@ Check off items (`- [x]`) only after running all verification commands in `AGENT
 - [x] **[Cursor]** Build **Cleaner & Quarantine Tab**: Green direct delete controls, Amber Quarantine list with 1-click Undo and expiry countdown, plus instant "Reclaimed GB" summary card.
 - [x] **[Cursor]** Build **WSL2 & Drive Relocator Tab**: adapts cleanly if user has only a single drive (shows WSL2 VHDX Compactor + Cold Compression instead of `D:` move), shows BitLocker warning banner if `C:` is encrypted and `D:` is not, and previews every move before execution.
 - [x] **[Cursor]** Build **Settings & Rules Tab**: shows current `rules.json` version, "Refresh Rules" button (prepared for Ed25519 signature verification), and Export Diagnostic Log (with personal usernames redacted).
-- [x] **[Cursor]** Build **Marketing Website (`web/`)**: crisp white technical blueprint HUD with X-Ray toggle, live callout lines, editorial serif headlines, interactive GB reclaimed storage core centerpiece, live drive anatomy, 3-column safety proof, transparent pricing, and botanical meadow footer.
+- [x] **[Cursor]** Historical marketing website (`web/`) exists in the repo. Current work does not start or ship the website.
 
 ---
 

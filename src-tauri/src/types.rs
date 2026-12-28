@@ -1,13 +1,10 @@
 use serde::{Deserialize, Serialize};
 
-/// License gating readiness for v1.0 (Dodo Payments).
-/// Phase 1 (v0.1 Free Beta) defaults to `FreeBeta` with all beta workflows unlocked.
+/// Unclog is fully free and open source. Every feature stays unlocked locally.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum LicenseTier {
-    FreeBeta,
     Free,
-    Pro,
 }
 
 /// Three-tier storage safety classification from `unclog-spec.md`.
@@ -329,4 +326,27 @@ pub struct DiagnosticExportResult {
     pub redacted_log: String,
     pub line_count: usize,
     pub generated_at: String,
+}
+
+/// One masked secret hit. The raw secret is never returned over IPC.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct SecretFinding {
+    pub id: String,
+    pub surface: String,
+    pub tool: String,
+    pub provider: String,
+    pub path: String,
+    pub line: u32,
+    pub masked: String,
+    pub remediation: String,
+}
+
+/// Read-only secret scan across local AI configs, project files, and git diffs.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct SecretScanReport {
+    pub findings: Vec<SecretFinding>,
+    pub files_scanned: u32,
+    pub files_missing: Vec<String>,
+    pub warnings: Vec<String>,
+    pub scanned_at: String,
 }

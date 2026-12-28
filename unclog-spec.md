@@ -4,10 +4,8 @@
 **Tagline:** *"Unclog your C: drive in 10 seconds."*
 **Category:** Native Windows AI Coding Agent Storage Cleaner, WSL2 Compactor & Safe `C:` Drive Relocator
 **Tech Stack:** Rust + Tauri v2 + React / TypeScript + Tailwind CSS + SQLite (`rusqlite`) + `zstd`
-**Pricing:**
-- **Global:** $19 one time (1 PC) / $29 one time (2 PCs) | Founding Launch Offer: $14 (48 hours)
-- **India:** ₹999 one time (1 PC) / ₹1,499 one time (2 PCs) | Founding Launch Offer: ₹799
-- **Checkout / MoR:** Dodo Payments (clean global USD + India INR payouts)
+**Pricing:** Completely free. Every feature is unlocked. Fully local. Fully open source (MIT).
+**Network:** Unclog never uploads code, sessions, files, configs, or any other user data. External links open only when the user chooses.
 
 ---
 
@@ -16,9 +14,7 @@
 - **The Problem:** Windows developer laptops get their `C:` drive choked by 20 to 60 GB of invisible AI coding agent data (`Claude Code`, `Cursor`, `Codex`, `OpenCode`, `Zed`, `Windsurf`, `Ollama`, `WSL2 ext4.vhdx`, `node_modules`, Cargo `target`). Developers do not know what is safe to delete versus what holds auth tokens or active chats, and Windows apps hardcode `C:` even when `D:` or `E:` sits half empty.
 - **Positioning:** Never market Unclog as a generic "PC Optimizer" or CCleaner clone. Market it strictly as **the native Rust storage manager built for Windows devs running AI coding agents**.
 - **Visual Direction:** Calm, dark, high contrast Windows 11 native look (matte charcoal canvas, subtle borders, crisp Green / Amber / Red safety pills, live `C:` and `D:` drive bars shrinking in real time).
-- **Free vs Paid Funnel:**
-  - **Free Scanner:** Scans all AI agents, WSL2 virtual disks, dev caches, and unknown heavy folders for free and shows the exact recoverable GB.
-  - **Paid License ($19 one time):** Unlocks one click cleanup, zstd session quarantine with Undo, WSL2 compaction/move, safe `C:` to `D:`/`E:` relocation with health monitoring, and automatic signed `rules.json` updates.
+- **Free and Unlocked:** Scanning, cleanup, quarantine undo, WSL2 compaction/move, drive relocation, secret scanning, handoff, session search, quota radar, snapshots, worktrees, rules sync, and NTFS LZX compression are all included with no license gate.
 
 ---
 
@@ -240,27 +236,20 @@ unclog/
 
 ---
 
-## 9. Coding Agent Workflow: Cursor Premium + Codex (GPT Plus)
+## 9. Coding Agent Workflow
 
 Drop this file into your repo root as `SPEC.md` so both agents follow the exact same architecture:
-- **Cursor Premium (Main Driver):** Use Cursor to scaffold Tauri v2 + React + Tailwind, build the dark native Windows 11 UI components, wire Tauri IPC commands (`#[tauri::command]`), and iterate fast visually across Rust and TypeScript.
-- **Codex on GPT Plus (Deep Rust Systems Engineer):** Assign Codex the isolated, zero margin for error Rust modules with full unit tests on temp directories:
+- **Cursor (Desktop UI + IPC):** Build the dark native Windows UI, wire Tauri IPC commands (`#[tauri::command]`), and keep the app fully local.
+- **Codex (Rust systems):** Own scanner, safety, cleaner, relocator, and Rust tests on `D:` temp directories:
   1. `safety/locks.rs` (cmdline process filtering + atomic rename lock test + Restart Manager)
-  2. `safety/cleanup.rs` (`\\?\` extended path delete + `zstd` Quarantine + SQLite Undo)
-  3. `relocator/state_machine.rs` (7 step atomic NTFS junction move + restore + health check)
-  4. `scanner/manifest.rs` (Ed25519 signature verification + remote refresh)
+  2. `safety/cleanup.rs` (`\\?\` extended path delete + `zstd` Quarantine + Undo)
+  3. `relocator/` (Tier 1 env var move, WSL2 compact/move, rollback journal)
+  4. Local `rules/rules.json` (bundled; no remote download)
 
 ---
 
-## 10. Phased Build & Launch Plan
+## 10. Product Direction
 
-- **Phase 1: v0.1 Free Beta (Tonight + Tomorrow, 10 to 12 hours total)**
-  1. Scaffold Tauri v2 + React + Tailwind + dark Windows 11 UI.
-  2. Build `manifest.rs`, `sessions.rs`, `heuristics.rs`, `onedrive.rs`, and `wsl.rs` scanner.
-  3. Build `locks.rs` + `cleanup.rs` (Direct clean for Green caches + `zstd` Quarantine for Amber sessions).
-  4. Build Tier 1 Native Relocator (`OLLAMA_MODELS`, `CARGO_HOME`, `HF_HOME`, `wsl --manage --move`, VHDX compact).
-  5. Test on Naitik's own laptop first, record the real 20 second before/after `C:` drive demo, and release **Unclog v0.1 Free Beta** on X (`@Naitik59974`) and Reddit (`r/ClaudeAI`, `r/cursor`, `r/Windows11`, `r/LocalLLaMA`).
-- **Phase 2: v1.0 Paid Launch ($19 / ₹999 India via Dodo Payments)**
-  1. Once 50+ Windows devs validate v0.1 with zero data issues, ship **Tier 2 Subfolder NTFS Junctions + Startup Health Check** and **Signed Remote `rules.json` Auto Refresh**.
-  2. Turn on Dodo Payments ($14 / ₹799 48 hour founding launch offer -> $19 / ₹999 regular).
-  3. Activate **Azure Trusted Signing ($9.99/mo)** right after the first 3 sales to remove SmartScreen warnings permanently.
+Unclog is completely free, every feature unlocked, fully local, and fully open source under the MIT License. There are no paywalls, Pro tiers, license keys, payment code, accounts, telemetry, or cloud uploads.
+
+Ship the native Windows desktop app. Do not require a website. Remote `rules.json` downloads are out of scope because the app must stay local.

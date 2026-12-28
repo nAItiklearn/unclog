@@ -7,6 +7,7 @@ import type {
   RelocationRequest,
   RulesBundle,
   ScanReport,
+  SecretScanReport,
 } from "./types";
 import {
   addCustomFolder,
@@ -21,6 +22,7 @@ import {
   refreshRules,
   restoreQuarantineEntry,
   scanSystem,
+  scanSecrets,
   discardRelocationRollback,
 } from "./lib/ipc";
 import { applyTheme, readStoredTheme, type ThemeMode } from "./lib/theme";
@@ -29,12 +31,14 @@ import { AgentScannerTab } from "./components/AgentScannerTab";
 import { CleanerQuarantineTab } from "./components/CleanerQuarantineTab";
 import { WslRelocatorTab } from "./components/WslRelocatorTab";
 import { SettingsRulesTab } from "./components/SettingsRulesTab";
+import { SecretShieldTab } from "./components/SecretShieldTab";
 import { DryRunCleanupModal, RelocationPreviewModal } from "./components/DryRunModal";
 
 const NAV_ITEMS: { id: ActiveTab; label: string; group: "Workspace" | "System" }[] = [
   { id: "scanner", label: "AI Agents & Radar", group: "Workspace" },
   { id: "cleaner", label: "Cleaner & Quarantine", group: "Workspace" },
   { id: "relocator", label: "WSL2 & Relocator", group: "Workspace" },
+  { id: "secrets", label: "Secret Shield", group: "Workspace" },
   { id: "settings", label: "Settings & Rules", group: "System" },
 ];
 
@@ -57,6 +61,9 @@ export default function App() {
   const [pendingRelocationReq, setPendingRelocationReq] = useState<RelocationRequest | null>(null);
   const [executingRelocation, setExecutingRelocation] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [secretReport, setSecretReport] = useState<SecretScanReport | null>(null);
+  const [secretScanning, setSecretScanning] = useState(false);
+  const [secretProjectPath, setSecretProjectPath] = useState("D:\\unclog");
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   const notify = useCallback((msg: string) => {
@@ -371,7 +378,7 @@ export default function App() {
           >
             {theme === "dark" ? "Light theme" : "Dark theme"}
           </button>
-          <span className="hidden text-xs text-faint sm:inline">v0.1</span>
+          <span className="hidden text-xs text-faint sm:inline">Free · local</span>
         </div>
       </header>
 
@@ -467,6 +474,31 @@ export default function App() {
                 wslDistros={report?.wsl_distros ?? []}
                 onRequestPlan={handleRequestRelocationPlan}
                 onDiscardRollback={handleDiscardRollback}
+              />
+            )}
+
+            {activeTab === "secrets" && (
+              <SecretShieldTab
+                report={secretReport}
+                scanning={secretScanning}
+                projectPath={secretProjectPath}
+                onProjectPathChange={setSecretProjectPath}
+                onScan={async () => {
+                  setSecretScanning(true);
+                  try {
+                    const next = await scanSecrets(secretProjectPath);
+                    setSecretReport(next);
+                    notify(
+                      next.findings.length === 0
+                        ? "Secret scan finished with no known provider keys."
+                        : `Secret scan found ${next.findings.length} masked hit(s).`,
+                    );
+                  } catch (err) {
+                    notify(`Secret scan failed: ${String(err)}`);
+                  } finally {
+                    setSecretScanning(false);
+                  }
+                }}
               />
             )}
 

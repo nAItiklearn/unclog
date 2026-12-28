@@ -909,7 +909,7 @@ pub fn scan() -> io::Result<ScanReport> {
         amber_reclaimable_bytes: totals[1],
         protected_bytes: totals[2],
         rules_version: bundle.version,
-        license_tier: LicenseTier::FreeBeta,
+        license_tier: LicenseTier::Free,
         scanned_at: chrono::Utc::now().to_rfc3339(),
         scan_duration_ms: start.elapsed().as_millis() as u64,
         warnings,

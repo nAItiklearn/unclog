@@ -1,4 +1,4 @@
-export type LicenseTier = "free_beta" | "free" | "pro";
+export type LicenseTier = "free";
 export type SafetyTier = "green" | "amber" | "red";
 export type ReclaimStrategy =
   | "direct_delete"
@@ -214,4 +214,28 @@ export interface DiagnosticExportResult {
   generated_at: string;
 }
 
-export type ActiveTab = "scanner" | "cleaner" | "relocator" | "settings";
+export interface SecretFinding {
+  id: string;
+  surface: string;
+  tool: string;
+  provider: string;
+  path: string;
+  line: number;
+  masked: string;
+  remediation: string;
+}
+
+export interface SecretScanReport {
+  findings: SecretFinding[];
+  files_scanned: number;
+  files_missing: string[];
+  warnings: string[];
+  scanned_at: string;
+}
+
+export type ActiveTab =
+  | "scanner"
+  | "cleaner"
+  | "relocator"
+  | "secrets"
+  | "settings";

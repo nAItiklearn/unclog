@@ -62,12 +62,14 @@ Before checking off ANY task in `TASKS.md`, the agent MUST verify:
    - Never kill generic `node.exe` processes; match strictly by `process.cmd()`.
    - Never junction whole app roots (`%APPDATA%\Cursor`, `%USERPROFILE%\.claude`); Phase 1 uses Tier 1 native env vars and WSL2 moves only.
    - Never pass unescaped user paths into PowerShell or `cmd`; always pass arguments as arrays via `std::process::Command::args(...)`.
-4. **Future Payment & License Readiness:**
-   - Keep Phase 1 (v0.1 Free Beta) free of license gates, but structure features cleanly behind a `LicenseTier` enum in `types.rs` so Dodo Payments license verification slots in cleanly for v1.0 without refactoring.
+4. **Fully Free, Local, and Open Source:**
+   - Unclog is completely free. Every feature is unlocked. There are no paywalls, Pro tiers, license keys, payment flows, accounts, telemetry, or cloud uploads.
+   - Never send code, sessions, files, configs, or any other user data over the internet. Open an external link only when the user chooses to.
+   - Keep `LicenseTier` as `Free` so the IPC contract stays stable while the product remains unlocked.
 
 ---
 
 ## 5. Clean GitHub Rules (`https://github.com/nAItiklearn/unclog`)
-- Push **ONLY** necessary source files: `src/`, `src-tauri/src/`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`, `src-tauri/tauri.conf.json`, `src-tauri/icons/`, `rules/rules.json`, `package.json`, `package-lock.json` (or `pnpm-lock.yaml`), config files, `README.md`, `AGENTS.md`, `TASKS.md`, and `unclog-spec.md`.
+- Push **ONLY** necessary source files: `src/`, `src-tauri/src/`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`, `src-tauri/tauri.conf.json`, `src-tauri/icons/`, `rules/rules.json`, `package.json`, `package-lock.json` (or `pnpm-lock.yaml`), config files, `README.md`, `AGENTS.md`, `TASKS.md`, `LICENSE`, `unclog-spec.md`, and `unclog-next-version-spec.md`.
 - **NEVER commit:** `target/`, `node_modules/`, `dist/`, `.env`, `.env.*`, `*.key`, `*.pem`, `*.sqlite`, `*.log`, `.test-tmp/`, OS junk (`Thumbs.db`, `.DS_Store`), or personal paths/API keys.
 - Verify `git status` and `git diff --cached` before every commit.

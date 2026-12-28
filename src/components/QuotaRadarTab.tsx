@@ -5,9 +5,19 @@ interface QuotaRadarTabProps {
   report: QuotaBurnReport | null;
   scanning: boolean;
   onScan: () => Promise<void>;
+  killerPreview: string | null;
+  onPreviewKiller: (killer: string) => Promise<void>;
+  onApplyKiller: (killer: string) => Promise<void>;
 }
 
-export function QuotaRadarTab({ report, scanning, onScan }: QuotaRadarTabProps) {
+export function QuotaRadarTab({
+  report,
+  scanning,
+  onScan,
+  killerPreview,
+  onPreviewKiller,
+  onApplyKiller,
+}: QuotaRadarTabProps) {
   useEffect(() => {
     void onScan();
     const timer = window.setInterval(() => {
@@ -32,8 +42,8 @@ export function QuotaRadarTab({ report, scanning, onScan }: QuotaRadarTabProps) 
         <h1 className="text-lg font-semibold text-ink">5 Hour Quota Burn Radar</h1>
         <p className="mt-1 text-sm text-mute">
           Reads local Codex, Claude Code, OpenCode, Cursor, and VS Code logs from the last 5 hours.
-          Numbers are measured local log volume, not provider billing. This tab refreshes every 8
-          seconds while it is open.
+          Uses real usage fields when the logs contain them, otherwise a local tokenizer. Monitoring
+          also runs from the native scan command.
         </p>
       </div>
       <button
@@ -52,8 +62,12 @@ export function QuotaRadarTab({ report, scanning, onScan }: QuotaRadarTabProps) 
               <div className="mt-1 text-lg text-ink">{report.events}</div>
             </div>
             <div className="rounded-md border border-line bg-panel px-3.5 py-3">
-              <div className="text-xs text-faint">Estimated tokens</div>
+              <div className="text-xs text-faint">Tokens in window</div>
               <div className="mt-1 text-lg text-ink">{report.estimated_tokens}</div>
+            </div>
+            <div className="rounded-md border border-line bg-panel px-3.5 py-3">
+              <div className="text-xs text-faint">Velocity</div>
+              <div className="mt-1 text-lg text-ink">{report.velocity_tokens_per_min} / min</div>
             </div>
             <div className="rounded-md border border-line bg-panel px-3.5 py-3">
               <div className="text-xs text-faint">Hottest tool</div>
@@ -71,11 +85,29 @@ export function QuotaRadarTab({ report, scanning, onScan }: QuotaRadarTabProps) 
               ))}
             </div>
           )}
+          {report.by_tool.length > 0 && (
+            <div className="rounded-md border border-line bg-panel px-3.5 py-3 text-sm text-mute">
+              {report.by_tool.map((item) => (
+                <div key={item}>{item}</div>
+              ))}
+            </div>
+          )}
           {report.token_killers.length > 0 && (
             <div className="rounded-md border border-line bg-panel px-3.5 py-3 text-sm text-mute">
               {report.token_killers.map((item) => (
-                <div key={item}>{item}</div>
+                <div key={item} className="flex items-center justify-between gap-3">
+                  <span>{item}</span>
+                  <span className="flex gap-2">
+                    <button type="button" onClick={() => void onPreviewKiller(item)} className="rounded-md border border-line px-2 py-1 text-xs text-ink hover:bg-hover">
+                      Preview fix
+                    </button>
+                    <button type="button" onClick={() => void onApplyKiller(item)} className="rounded-md border border-line px-2 py-1 text-xs text-ink hover:bg-hover">
+                      Apply fix
+                    </button>
+                  </span>
+                </div>
               ))}
+              {killerPreview && <div className="mt-2 text-review">{killerPreview}</div>}
             </div>
           )}
           {report.warnings.map((warning) => (

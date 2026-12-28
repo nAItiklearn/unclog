@@ -11,6 +11,8 @@ interface TokenTaxTabProps {
   onScan: () => Promise<void>;
   onSaveProfile: (name: string, disabledServers: string[]) => Promise<void>;
   onPreviewProfile: (name: string) => Promise<void>;
+  onApplyProfile: (name: string) => Promise<void>;
+  onRollbackProfile: () => Promise<void>;
 }
 
 export function TokenTaxTab({
@@ -23,6 +25,8 @@ export function TokenTaxTab({
   onScan,
   onSaveProfile,
   onPreviewProfile,
+  onApplyProfile,
+  onRollbackProfile,
 }: TokenTaxTabProps) {
   const [profileName, setProfileName] = useState("Lean Coding");
   const enabledServers = (report?.items ?? [])
@@ -36,7 +40,7 @@ export function TokenTaxTab({
         <h1 className="text-lg font-semibold text-ink">Hidden Token Tax X Ray</h1>
         <p className="mt-1 text-sm text-mute">
           Local estimate of MCP configs and rules files that ride along on every prompt. Token counts
-          use a local character approximation and never leave this machine.
+          use a local cl100k tokenizer and never leave this machine.
         </p>
       </div>
 
@@ -148,13 +152,22 @@ export function TokenTaxTab({
                 <div className="text-ink">{profile.name}</div>
                 <div className="text-xs text-faint">{profile.disabled_servers.join(", ") || "none"}</div>
               </div>
-              <button
-                type="button"
-                onClick={() => void onPreviewProfile(profile.name)}
-                className="rounded-md border border-line px-2 py-1 text-xs text-ink hover:bg-hover"
-              >
-                Preview apply
-              </button>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => void onPreviewProfile(profile.name)}
+                  className="rounded-md border border-line px-2 py-1 text-xs text-ink hover:bg-hover"
+                >
+                  Preview apply
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void onApplyProfile(profile.name)}
+                  className="rounded-md border border-line px-2 py-1 text-xs text-ink hover:bg-hover"
+                >
+                  Apply profile
+                </button>
+              </div>
             </div>
           ))}
         </div>
@@ -163,6 +176,13 @@ export function TokenTaxTab({
             {previewLines.map((line) => (
               <div key={line}>{line}</div>
             ))}
+            <button
+              type="button"
+              onClick={() => void onRollbackProfile()}
+              className="mt-2 rounded-md border border-line px-2 py-1 text-xs text-ink hover:bg-hover"
+            >
+              Rollback last MCP apply
+            </button>
           </div>
         )}
       </div>

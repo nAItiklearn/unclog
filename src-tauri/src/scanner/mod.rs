@@ -734,7 +734,7 @@ pub(crate) fn expand(raw: &str) -> Option<PathBuf> {
     if !matches!(key, "USERPROFILE" | "APPDATA" | "LOCALAPPDATA") {
         return None;
     }
-    let base = PathBuf::from(std::env::var_os(key)?);
+    let base = crate::registry::home_var(key)?;
     paths::within(&base, &base.join(relative)).ok()
 }
 
@@ -787,7 +787,20 @@ pub fn scan() -> io::Result<ScanReport> {
                 process_names: vec![p.exe.clone()],
             })
         });
-        for root in rule.roots.iter().filter_map(|p| expand(p)) {
+        let mut rule_roots: Vec<PathBuf> = rule.roots.iter().filter_map(|p| expand(p)).collect();
+        if let Some(env_name) = &rule.env_home {
+            if let Some(overridden) = crate::registry::override_dir(env_name) {
+                if !rule_roots.iter().any(|root| root == &overridden) {
+                    rule_roots.push(overridden);
+                }
+            }
+        }
+        if let Some(home) = crate::registry::tool_home(&rule.id) {
+            if !rule_roots.iter().any(|root| root == &home) {
+                rule_roots.push(home);
+            }
+        }
+        for root in rule_roots {
             for (tier, entries) in [
                 (SafetyTier::Red, &rule.protected_paths),
                 (SafetyTier::Amber, &rule.review_paths),
@@ -804,8 +817,11 @@ pub fn scan() -> io::Result<ScanReport> {
                     }
                     let mut row = item(&path, 0);
                     row.id = format!(
-                        "{}::{}",
+                        "{}::{}::{}",
                         rule.id,
+                        path.to_string_lossy()
+                            .to_ascii_lowercase()
+                            .replace(['\\', '/', ' ', ':'], "_"),
                         label.to_ascii_lowercase().replace(['\\', '/', ' '], "_")
                     );
                     row.app_id = rule.id.clone();

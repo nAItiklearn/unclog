@@ -13,6 +13,17 @@ interface WslRelocatorTabProps {
   wslRamText: string | null;
   onReadWslConfig: () => Promise<void>;
   onReadWslRam: () => Promise<void>;
+  dataDir: string;
+  wslMemory: string;
+  wslProcessors: string;
+  wslPreview: string | null;
+  coldPreview: string[];
+  onWslMemoryChange: (value: string) => void;
+  onWslProcessorsChange: (value: string) => void;
+  onPreviewWslConfig: () => Promise<void>;
+  onApplyWslConfig: () => Promise<void>;
+  onPreviewCold: () => Promise<void>;
+  onApplyCold: () => Promise<void>;
   compressPath: string;
   compressPreview: CompressPreview | null;
   onCompressPathChange: (path: string) => void;
@@ -63,6 +74,17 @@ export function WslRelocatorTab({
   wslRamText,
   onReadWslConfig,
   onReadWslRam,
+  dataDir,
+  wslMemory,
+  wslProcessors,
+  wslPreview,
+  coldPreview,
+  onWslMemoryChange,
+  onWslProcessorsChange,
+  onPreviewWslConfig,
+  onApplyWslConfig,
+  onPreviewCold,
+  onApplyCold,
   compressPath,
   compressPreview,
   onCompressPathChange,
@@ -132,6 +154,7 @@ export function WslRelocatorTab({
                     </span>
                   </div>
                   <div className="mt-1 truncate font-mono text-xs text-faint">{distro.vhdx_path}</div>
+                  <div className="mt-1 text-xs text-mute">{distro.compact_note}</div>
                   <div className="mt-1 text-xs tabular-nums text-mute">
                     {formatBytes(distro.current_size_bytes)} on disk
                     {distro.reclaimable_estimate_bytes > 0 ? (
@@ -249,7 +272,7 @@ export function WslRelocatorTab({
                       </span>
                     </div>
                     <div className="mt-1 font-mono text-xs text-faint">
-                      {target.defaultPath} → {selectedDrive}\UnclogData\{target.id}
+                      {target.defaultPath} → {dataDir || `${selectedDrive} data folder`}\{target.id}
                     </div>
                     <div className="mt-0.5 text-xs text-mute">{target.note}</div>
                   </div>
@@ -308,7 +331,7 @@ export function WslRelocatorTab({
         <div className="flex items-center justify-between gap-3">
           <div>
             <div className="text-sm font-medium text-ink">.wslconfig</div>
-            <div className="text-xs text-mute">Read-only view of the local WSL config file.</div>
+            <div className="text-xs text-mute">Preview and edit memory and processors. Unknown keys stay in place.</div>
           </div>
           <button
             type="button"
@@ -321,6 +344,41 @@ export function WslRelocatorTab({
         {wslConfigText && (
           <pre className="mt-3 whitespace-pre-wrap text-xs text-mute">{wslConfigText}</pre>
         )}
+        <div className="mt-3 flex flex-wrap items-end gap-3">
+          <label className="flex flex-col gap-1 text-sm text-mute">
+            memory
+            <input value={wslMemory} onChange={(e) => onWslMemoryChange(e.target.value)} className="rounded-md border border-line bg-canvas px-2.5 py-1.5 text-sm text-ink" />
+          </label>
+          <label className="flex flex-col gap-1 text-sm text-mute">
+            processors
+            <input value={wslProcessors} onChange={(e) => onWslProcessorsChange(e.target.value)} className="rounded-md border border-line bg-canvas px-2.5 py-1.5 text-sm text-ink" />
+          </label>
+          <button type="button" onClick={() => void onPreviewWslConfig()} className="rounded-md border border-line bg-canvas px-3 py-1.5 text-sm text-ink hover:bg-hover">
+            Preview .wslconfig
+          </button>
+          <button type="button" onClick={() => void onApplyWslConfig()} className="rounded-md border border-line bg-canvas px-3 py-1.5 text-sm text-ink hover:bg-hover">
+            Apply .wslconfig
+          </button>
+        </div>
+        {wslPreview && <pre className="mt-3 whitespace-pre-wrap text-xs text-mute">{wslPreview}</pre>}
+      </section>
+
+      <section className="rounded-md border border-line bg-panel px-3.5 py-3">
+        <div className="text-sm font-medium text-ink">Cold transcript compression</div>
+        <p className="mt-1 text-xs text-mute">
+          Preview lists transcripts older than 30 days. Apply compresses them into the Unclog data folder after confirmation.
+        </p>
+        <div className="mt-3 flex flex-wrap gap-2">
+          <button type="button" onClick={() => void onPreviewCold()} className="rounded-md border border-line bg-canvas px-3 py-1.5 text-sm text-ink hover:bg-hover">
+            Preview cold compression
+          </button>
+          <button type="button" onClick={() => void onApplyCold()} className="rounded-md border border-line bg-canvas px-3 py-1.5 text-sm text-ink hover:bg-hover">
+            Compress previewed transcripts
+          </button>
+        </div>
+        {coldPreview.map((line) => (
+          <div key={line} className="mt-2 text-xs text-mute">{line}</div>
+        ))}
       </section>
 
       <section className="rounded-md border border-line bg-panel px-3.5 py-3">

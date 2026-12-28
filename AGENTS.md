@@ -36,6 +36,7 @@ Your local skill libraries are at `%USERPROFILE%\.codex\skills\` and `%USERPROFI
   - `src/` (React, TypeScript, Tailwind UI)
   - `index.html`, `package.json`, `tsconfig.json`, `vite.config.ts`, `tailwind.config.*`
   - `src-tauri/src/main.rs` and `src-tauri/src/lib.rs` (Tauri v2 command registration & IPC wiring)
+ - New desktop modules wired through `lib.rs`: `registry.rs`, `parseconf.rs`, `tokenizer.rs`, `mcpapply.rs`, `wslconfig.rs`, `coldcompress.rs`, `broadcast.rs`
   - `src-tauri/tauri.conf.json`
   - `rules/rules.json`
 - **Codex owns:**

@@ -112,6 +112,7 @@ pub struct WslDistroInfo {
     pub reclaimable_estimate_bytes: u64,
     pub drive_letter: String,
     pub version: u32,
+    pub compact_note: String,
 }
 
 /// Complete read-only scan snapshot rendered by the desktop UI.
@@ -291,6 +292,22 @@ pub struct RuleDefinition {
     pub native_relocation: Option<NativeRelocationRule>,
     #[serde(default)]
     pub relocatable_subfolders: Vec<String>,
+    #[serde(default)]
+    pub env_home: Option<String>,
+    #[serde(default)]
+    pub extra_roots: Vec<String>,
+    #[serde(default)]
+    pub config_files: Vec<String>,
+    #[serde(default)]
+    pub config_format: Option<String>,
+    #[serde(default)]
+    pub mcp_disable: Option<String>,
+    #[serde(default)]
+    pub session_roots: Vec<String>,
+    #[serde(default)]
+    pub rules_files: Vec<String>,
+    #[serde(default)]
+    pub ignore_files: Vec<String>,
 }
 
 fn default_rule_category() -> ItemCategory {
@@ -415,6 +432,10 @@ pub struct QuotaBurnReport {
     pub token_killers: Vec<String>,
     pub warnings: Vec<String>,
     pub scanned_at: String,
+    #[serde(default)]
+    pub by_tool: Vec<String>,
+    #[serde(default)]
+    pub velocity_tokens_per_min: u32,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]

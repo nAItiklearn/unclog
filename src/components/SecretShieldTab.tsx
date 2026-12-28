@@ -5,16 +5,24 @@ interface SecretShieldTabProps {
   report: SecretScanReport | null;
   scanning: boolean;
   projectPath: string;
+  previewLines: string[];
   onProjectPathChange: (value: string) => void;
   onScan: () => Promise<void>;
+  onPreviewRemediation: () => Promise<void>;
+  onApplyRemediation: () => Promise<void>;
+  onRollbackRemediation: () => Promise<void>;
 }
 
 export function SecretShieldTab({
   report,
   scanning,
   projectPath,
+  previewLines,
   onProjectPathChange,
   onScan,
+  onPreviewRemediation,
+  onApplyRemediation,
+  onRollbackRemediation,
 }: SecretShieldTabProps) {
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
@@ -52,7 +60,39 @@ export function SecretShieldTab({
         >
           {scanning ? "Scanning configs" : "Scan for secrets"}
         </button>
+        <button
+          type="button"
+          onClick={() => void onPreviewRemediation()}
+          className="rounded-md border border-line bg-panel px-3 py-1.5 text-sm text-ink hover:bg-hover"
+        >
+          Preview remediation
+        </button>
+        <button
+          type="button"
+          onClick={() => void onApplyRemediation()}
+          className="rounded-md border border-line bg-panel px-3 py-1.5 text-sm text-ink hover:bg-hover"
+        >
+          Apply remediation
+        </button>
+        <button
+          type="button"
+          onClick={() => void onRollbackRemediation()}
+          className="rounded-md border border-line bg-panel px-3 py-1.5 text-sm text-ink hover:bg-hover"
+        >
+          Rollback remediation
+        </button>
       </div>
+
+      {previewLines.length > 0 && (
+        <div className="rounded-md border border-line bg-panel px-3.5 py-3 text-sm text-mute">
+          <div className="text-ink">Remediation preview</div>
+          <ul className="mt-2 space-y-1">
+            {previewLines.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       {!report && (
         <div className="rounded-md border border-line bg-panel px-3.5 py-3 text-sm text-mute">

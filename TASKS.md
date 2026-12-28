@@ -25,12 +25,16 @@ Unclog is completely free, every feature unlocked, fully local, and fully open s
 ### Audit follow-up (Dec 28, 2026)
 An audit of `main` at `ed118bc` found the eight features present but incomplete or unsafe. Safety work started: Gemini `tmp` is no longer a green cache, Time Machine restore is bound to the original project, rules sync fails closed on unreadable files, secret patterns and private-key redaction were expanded, LZX uses `paths.rs` and measures on-disk size, quarantine moved into the Unclog data folder, and laptop-hardcoded project defaults were removed from production IPC. The Unclog data folder is now owner-checked, junction-checked, and locked to the current user plus SYSTEM. IPC project paths are canonicalized before restore, rules sync, worktrees, and scans. Remaining work is listed in the coordinator report. Live notes with personal paths stay out of this file.
 
+Follow-up on the same day added one tool registry with environment overrides, extra tool entries, MCP profile apply with preview and confirm, worktree merge and discard, rules master picker and skills sync, a `.wslconfig` editor, relocation into the configured data folder with an environment broadcast, cold transcript compression, a local cl100k tokenizer, incremental session indexing, quota usage fields, fixture coverage, and a Windows GitHub Actions workflow. Cleanup again blocks `settings.json`, `config.toml`, `mcp.json`, and `CLAUDE.md` unless the path sits in a known regenerable cache folder. The nine old snapshots, the `test-lean` profile, and `sessions.sqlite` were left in place pending confirmation.
+
 ### Live verification log
 Earlier live notes with personal home paths and session ids were removed from this tracked file. Future live-test notes stay in an ignored local file.
 - Dec 28, 2026: native scan, secret scan, token tax, session index, quota, snapshot preview, worktree preview, rules preview, LZX preview, and cleanup preview ran through real IPC. Destructive actions on real tool data were not applied except the user-confirmed C: cache cleanup.
 - Confirmed C: cache cleanup deleted only preview-safe green caches. Running-tool folders, sessions, auth files, and a permission-denied Cargo source cache were skipped. Quarantine stayed empty because the cleaned items were green direct-delete.
 - Windsurf MCP/sessions, Gemini CLI tmp chats, and WSL compact/move remain unverified on this laptop because those files or distros are missing.
 - After the safety pass: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` (49 passed), `npx tsc --noEmit`, and `npm run build`.
+- After the remaining-prompt pass: live read-only checks confirmed installed tool roots and config files. Destructive actions on real tool configs, sessions, `.wslconfig`, worktrees, and rules files were not applied.
+- After the follow-up pass: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` (67 passed), `npx tsc --noEmit`, `npm test`, and `npm run build`. Cursor `cursorDiskKV`, Copilot `session-store.db`, VS Code `chatSessions`, and Zed thread fixtures are indexed in tests. Secret remediation, MCP apply, and other writes still wait for preview and confirmation on real files.
 
 ---
 

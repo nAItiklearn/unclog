@@ -134,7 +134,9 @@ fn locate_pnpm() -> io::Result<PathBuf> {
 fn prune(root: &Path) -> io::Result<()> {
     let exe = locate_pnpm()?;
     let workdir = exe.parent().ok_or(io::ErrorKind::InvalidInput)?;
-    let query = Command::new(&exe)
+    let mut query_cmd = Command::new(&exe);
+    crate::procutil::hide_window(&mut query_cmd);
+    let query = query_cmd
         .args(["store", "path"])
         .current_dir(workdir)
         .output()?;
@@ -145,7 +147,9 @@ fn prune(root: &Path) -> io::Result<()> {
     if !store.starts_with(root) && !paths::same_path(&store, root) {
         return Err(io::Error::other("different pnpm store"));
     }
-    if !Command::new(&exe)
+    let mut prune_cmd = Command::new(&exe);
+    crate::procutil::hide_window(&mut prune_cmd);
+    if !prune_cmd
         .args(["store", "prune"])
         .current_dir(workdir)
         .output()?
@@ -298,7 +302,54 @@ pub fn purge_expired() -> io::Result<u64> {
     Ok(purged)
 }
 
-fn relative(path: &Path) -> io::Result<()> {
+fn regenerable_cache_component(name: &str) -> bool {
+    matches!(
+        name,
+        "cache"
+            | "cacheddata"
+            | "code cache"
+            | "gpucache"
+            | "logs"
+            | "log"
+            | "crashpad"
+            | "cachestorage"
+            | "cachedextensionvsixs"
+            | "tmp"
+            | ".tmp"
+            | "debug"
+            | "shell-snapshots"
+            | "todos"
+            | "statsig"
+            | "xet"
+            | "_cacache"
+            | "_logs"
+            | "_npx"
+            | "metadata-cache"
+            | "dlx"
+            | "http"
+            | "http-v2"
+            | "wheels"
+            | "archive-v0"
+            | "wheels-v3"
+    )
+}
+
+fn protected_config_name(name: &str) -> bool {
+    matches!(
+        name,
+        "settings.json" | "config.toml" | "mcp.json" | "claude.md"
+    )
+}
+
+fn in_regenerable_cache(root: Option<&Path>, rel: &Path) -> bool {
+    root.into_iter()
+        .flat_map(|path| path.components())
+        .chain(rel.components())
+        .filter_map(|component| component.as_os_str().to_str())
+        .any(|name| regenerable_cache_component(&name.to_ascii_lowercase()))
+}
+
+fn relative_in(root: Option<&Path>, path: &Path) -> io::Result<()> {
     if path.as_os_str().is_empty() {
         return Err(io::ErrorKind::InvalidData.into());
     }
@@ -322,6 +373,12 @@ fn relative(path: &Path) -> io::Result<()> {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
                 format!("blocked file {name}"),
+            ));
+        }
+        if protected_config_name(&name) && !in_regenerable_cache(root, path) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("blocked protected file {name}"),
             ));
         }
     }
@@ -395,7 +452,7 @@ fn list(root: &Path) -> io::Result<Files> {
     {
         let entry = entry?;
         let rel = entry.path().strip_prefix(&root).map_err(io::Error::other)?;
-        relative(rel)?;
+        relative_in(Some(&root), rel)?;
         let meta = fs::symlink_metadata(entry.path())?;
         if paths::blocked(meta.file_attributes()) || !(meta.is_dir() || meta.is_file()) {
             return Err(io::ErrorKind::PermissionDenied.into());
@@ -438,7 +495,7 @@ fn unpack(root: &Path, archive: &Path, verify: bool) -> io::Result<()> {
     stream.read_exact(&mut header)?;
     let files: Files = serde_json::from_slice(&header)?;
     for (rel, _) in &files {
-        relative(rel)?
+        relative_in(Some(root), rel)?;
     }
     if verify {
         if list(root)? != files {
@@ -629,8 +686,23 @@ mod tests {
             ".env",
             "chats",
         ] {
-            assert!(relative(Path::new(path)).is_err(), "{path}");
+            assert!(relative_in(None, Path::new(path)).is_err(), "{path}");
         }
-        assert!(relative(Path::new("settings.json")).is_ok());
+        assert!(relative_in(None, Path::new("settings.json")).is_err());
+        assert!(relative_in(None, Path::new("config.toml")).is_err());
+        assert!(relative_in(None, Path::new("mcp.json")).is_err());
+        assert!(relative_in(None, Path::new("CLAUDE.md")).is_err());
+        assert!(relative_in(
+            Some(Path::new(
+                r"C:\Users\demo\AppData\Roaming\Cursor\CachedData"
+            )),
+            Path::new("settings.json")
+        )
+        .is_ok());
+        assert!(relative_in(
+            Some(Path::new(r"C:\Users\demo\AppData\Roaming\Cursor\User")),
+            Path::new("settings.json")
+        )
+        .is_err());
     }
 }

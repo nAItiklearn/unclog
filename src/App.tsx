@@ -33,14 +33,24 @@ import {
   restoreQuarantineEntry,
   scanSystem,
   scanSecrets,
+  previewSecretRemediation,
+  applySecretRemediation,
+  rollbackSecretRemediation,
+  openExternalUrl,
   scanTokenTax,
   listMcpProfiles,
   saveMcpProfile,
   previewMcpProfile,
+  applyMcpProfile,
+  rollbackMcpProfile,
   rebuildSessionIndex,
   searchSessions,
-  generateHandoff,
+  generateHandoffSelected,
+  openSession,
+  exportSession,
   scanQuotaBurn,
+  previewTokenKillerFix,
+  applyTokenKillerFix,
   createSnapshot,
   listSnapshots,
   previewSnapshotRestore,
@@ -49,6 +59,11 @@ import {
   previewWorktree,
   worktreeOverlapWarning,
   createWorktree,
+  previewWorktreeMerge,
+  mergeWorktree,
+  previewWorktreeDiscard,
+  discardWorktree,
+  launchWorktree,
   previewRulesSync,
   applyRulesSync,
   previewLzxCompress,
@@ -56,6 +71,10 @@ import {
   undoLzxCompress,
   getDataDir,
   readWslConfig,
+  previewWslConfig,
+  applyWslConfig,
+  previewColdCompress,
+  applyColdCompress,
   readWslRam,
   discardRelocationRollback,
 } from "./lib/ipc";
@@ -110,8 +129,25 @@ export default function App() {
   const [secretReport, setSecretReport] = useState<SecretScanReport | null>(null);
   const [secretScanning, setSecretScanning] = useState(false);
   const [secretProjectPath, setSecretProjectPath] = useState("");
+  const [secretPreview, setSecretPreview] = useState<string[]>([]);
   const [dataDir, setDataDirState] = useState("");
   const [worktreeName, setWorktreeName] = useState("agent-parallel");
+  const [worktreeBase, setWorktreeBase] = useState("HEAD");
+  const [worktreeCopyFiles, setWorktreeCopyFiles] = useState(".env,.env.local");
+  const [worktreeLaunchTool, setWorktreeLaunchTool] = useState("cursor");
+  const [rulesMaster, setRulesMaster] = useState("AGENTS.md");
+  const [rulesIgnoreMaster, setRulesIgnoreMaster] = useState(".cursorignore");
+  const [rulesGitExclude, setRulesGitExclude] = useState(false);
+  const [rulesSyncSkills, setRulesSyncSkills] = useState(true);
+  const [handoffTool, setHandoffTool] = useState("");
+  const [handoffSession, setHandoffSession] = useState("");
+  const [handoffBudget, setHandoffBudget] = useState(1200);
+  const [openedSession, setOpenedSession] = useState<string | null>(null);
+  const [killerPreview, setKillerPreview] = useState<string | null>(null);
+  const [wslMemory, setWslMemory] = useState("8GB");
+  const [wslProcessors, setWslProcessors] = useState("4");
+  const [wslPreview, setWslPreview] = useState<string | null>(null);
+  const [coldPreview, setColdPreview] = useState<string[]>([]);
   const [compressPath, setCompressPath] = useState("");
   const [tokenReport, setTokenReport] = useState<TokenTaxReport | null>(null);
   const [tokenScanning, setTokenScanning] = useState(false);
@@ -166,6 +202,43 @@ export default function App() {
     void getDataDir()
       .then((value) => setDataDirState(value))
       .catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    if (activeTab === "timemachine") {
+      void listSnapshots()
+        .then(setSnapshots)
+        .catch(() => undefined);
+    }
+    if (activeTab === "tokens") {
+      void listMcpProfiles()
+        .then(setMcpProfiles)
+        .catch(() => undefined);
+    }
+  }, [activeTab]);
+
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    if (isTauriRuntime()) {
+      void import("@tauri-apps/api/event").then(({ listen }) => {
+        void listen("unclog-handoff-hotkey", () => {
+          setActiveTab("sessions");
+        }).then((stop) => {
+          unlisten = stop;
+        });
+      });
+    }
+    function onHotkey(e: KeyboardEvent) {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "h") {
+        e.preventDefault();
+        setActiveTab("sessions");
+      }
+    }
+    window.addEventListener("keydown", onHotkey);
+    return () => {
+      unlisten?.();
+      window.removeEventListener("keydown", onHotkey);
+    };
   }, []);
 
   const runScan = useCallback(async () => {
@@ -593,6 +666,56 @@ export default function App() {
                     notify(`Could not read WSL RAM: ${String(err)}`);
                   }
                 }}
+                dataDir={dataDir}
+                wslMemory={wslMemory}
+                wslProcessors={wslProcessors}
+                wslPreview={wslPreview}
+                coldPreview={coldPreview}
+                onWslMemoryChange={setWslMemory}
+                onWslProcessorsChange={setWslProcessors}
+                onPreviewWslConfig={async () => {
+                  try {
+                    setWslPreview(await previewWslConfig(wslMemory, wslProcessors));
+                    notify("WSL config preview ready. No file was changed.");
+                  } catch (err) {
+                    notify(`WSL config preview failed: ${String(err)}`);
+                  }
+                }}
+                onApplyWslConfig={async () => {
+                  if (!wslPreview) {
+                    notify("Preview .wslconfig before applying.");
+                    return;
+                  }
+                  const confirmed = window.confirm("Write .wslconfig with the previewed memory and processors?");
+                  if (!confirmed) return;
+                  try {
+                    notify(await applyWslConfig(wslMemory, wslProcessors));
+                  } catch (err) {
+                    notify(`WSL config apply failed: ${String(err)}`);
+                  }
+                }}
+                onPreviewCold={async () => {
+                  try {
+                    setColdPreview(await previewColdCompress());
+                    notify("Cold compression preview ready. No transcripts were changed.");
+                  } catch (err) {
+                    notify(`Cold compression preview failed: ${String(err)}`);
+                  }
+                }}
+                onApplyCold={async () => {
+                  if (coldPreview.length === 0) {
+                    notify("Preview cold compression first.");
+                    return;
+                  }
+                  const confirmed = window.confirm("Compress transcripts older than 30 days into the Unclog data folder?");
+                  if (!confirmed) return;
+                  try {
+                    const count = await applyColdCompress();
+                    notify(`Compressed ${count} cold transcripts.`);
+                  } catch (err) {
+                    notify(`Cold compression failed: ${String(err)}`);
+                  }
+                }}
                 compressPath={compressPath}
                 compressPreview={compressPreview}
                 onCompressPathChange={setCompressPath}
@@ -648,6 +771,7 @@ export default function App() {
                 report={secretReport}
                 scanning={secretScanning}
                 projectPath={secretProjectPath}
+                previewLines={secretPreview}
                 onProjectPathChange={setSecretProjectPath}
                 onScan={async () => {
                   setSecretScanning(true);
@@ -663,6 +787,40 @@ export default function App() {
                     notify(`Secret scan failed: ${String(err)}`);
                   } finally {
                     setSecretScanning(false);
+                  }
+                }}
+                onPreviewRemediation={async () => {
+                  try {
+                    const lines = await previewSecretRemediation(secretProjectPath);
+                    setSecretPreview(lines);
+                    notify("Remediation preview ready. No files were changed.");
+                  } catch (err) {
+                    notify(`Remediation preview failed: ${String(err)}`);
+                  }
+                }}
+                onApplyRemediation={async () => {
+                  if (secretPreview.length === 0) {
+                    notify("Preview remediation first.");
+                    return;
+                  }
+                  const confirmed = window.confirm(
+                    "Rewrite supported tool configs to environment placeholders? A backup will be stored in the Unclog data folder.",
+                  );
+                  if (!confirmed) return;
+                  try {
+                    const lines = await applySecretRemediation(secretProjectPath);
+                    notify(lines[0] ?? "Remediation finished.");
+                  } catch (err) {
+                    notify(`Remediation failed: ${String(err)}`);
+                  }
+                }}
+                onRollbackRemediation={async () => {
+                  const confirmed = window.confirm("Restore the latest secret remediation backup?");
+                  if (!confirmed) return;
+                  try {
+                    notify(await rollbackSecretRemediation());
+                  } catch (err) {
+                    notify(`Remediation rollback failed: ${String(err)}`);
                   }
                 }}
               />
@@ -713,6 +871,30 @@ export default function App() {
                     notify(`Profile preview failed: ${String(err)}`);
                   }
                 }}
+                onApplyProfile={async (name) => {
+                  if (profilePreview.length === 0) {
+                    notify("Preview the profile before applying it.");
+                    return;
+                  }
+                  const confirmed = window.confirm(
+                    `Apply MCP profile ${name} to local tool configs? Backups stay in the Unclog data folder.`,
+                  );
+                  if (!confirmed) return;
+                  try {
+                    const changed = await applyMcpProfile(name);
+                    notify(`Updated ${changed.length} MCP config file(s).`);
+                  } catch (err) {
+                    notify(`Profile apply failed: ${String(err)}`);
+                  }
+                }}
+                onRollbackProfile={async () => {
+                  try {
+                    const restored = await rollbackMcpProfile();
+                    notify(`Rolled back ${restored.length} MCP config file(s).`);
+                  } catch (err) {
+                    notify(`Profile rollback failed: ${String(err)}`);
+                  }
+                }}
               />
             )}
 
@@ -748,10 +930,36 @@ export default function App() {
                     setSessionBusy(false);
                   }
                 }}
+                sourceTool={handoffTool}
+                selectedSession={handoffSession}
+                tokenBudget={handoffBudget}
+                openedSession={openedSession}
+                onSourceToolChange={setHandoffTool}
+                onSelectedSessionChange={setHandoffSession}
+                onTokenBudgetChange={setHandoffBudget}
+                onOpenSession={async (id) => {
+                  try {
+                    setOpenedSession(await openSession(id));
+                  } catch (err) {
+                    notify(`Could not open session: ${String(err)}`);
+                  }
+                }}
+                onExportSession={async (id) => {
+                  try {
+                    notify(`Exported session to ${await exportSession(id)}`);
+                  } catch (err) {
+                    notify(`Could not export session: ${String(err)}`);
+                  }
+                }}
                 onHandoff={async () => {
                   setSessionBusy(true);
                   try {
-                    const brief = await generateHandoff(secretProjectPath);
+                    const brief = await generateHandoffSelected(
+                      secretProjectPath,
+                      handoffTool,
+                      handoffSession,
+                      handoffBudget,
+                    );
                     setHandoffBrief(brief);
                     notify(`Handoff brief ready from ${brief.source_tool}.`);
                   } catch (err) {
@@ -768,6 +976,27 @@ export default function App() {
                 report={quotaReport}
                 scanning={quotaScanning}
                 onScan={handleQuotaScan}
+                killerPreview={killerPreview}
+                onPreviewKiller={async (killer) => {
+                  try {
+                    setKillerPreview(await previewTokenKillerFix(secretProjectPath, killer));
+                  } catch (err) {
+                    notify(`Token killer preview failed: ${String(err)}`);
+                  }
+                }}
+                onApplyKiller={async (killer) => {
+                  if (!killerPreview) {
+                    notify("Preview the token killer fix first.");
+                    return;
+                  }
+                  const confirmed = window.confirm(`Apply this token killer fix?\n${killerPreview}`);
+                  if (!confirmed) return;
+                  try {
+                    notify(await applyTokenKillerFix(secretProjectPath, killer));
+                  } catch (err) {
+                    notify(`Token killer fix failed: ${String(err)}`);
+                  }
+                }}
               />
             )}
 
@@ -838,7 +1067,13 @@ export default function App() {
                 overlap={worktreeOverlap}
                 busy={worktreeBusy}
                 name={worktreeName}
+                baseBranch={worktreeBase}
+                copyFiles={worktreeCopyFiles}
+                launchTool={worktreeLaunchTool}
                 onNameChange={setWorktreeName}
+                onBaseBranchChange={setWorktreeBase}
+                onCopyFilesChange={setWorktreeCopyFiles}
+                onLaunchToolChange={setWorktreeLaunchTool}
                 onRefresh={async () => {
                   setWorktreeBusy(true);
                   try {
@@ -857,7 +1092,14 @@ export default function App() {
                 onPreviewCreate={async () => {
                   setWorktreeBusy(true);
                   try {
-                    setWorktreePreview(await previewWorktree(secretProjectPath, worktreeName));
+                    setWorktreePreview(
+                      await previewWorktree(
+                        secretProjectPath,
+                        worktreeName,
+                        worktreeBase,
+                        worktreeCopyFiles.split(",").map((item) => item.trim()).filter(Boolean),
+                      ),
+                    );
                     notify("Worktree preview ready. No worktree was created.");
                   } catch (err) {
                     notify(`Worktree preview failed: ${String(err)}`);
@@ -867,18 +1109,83 @@ export default function App() {
                 }}
                 onCreate={async () => {
                   const confirmed = window.confirm(
-                    `Create worktree ${worktreeName} on branch unclog/${worktreeName}?`,
+                    `Create worktree ${worktreeName} on branch unclog/${worktreeName} from ${worktreeBase}?`,
                   );
                   if (!confirmed) return;
                   setWorktreeBusy(true);
                   try {
-                    await createWorktree(secretProjectPath, worktreeName);
+                    await createWorktree(
+                      secretProjectPath,
+                      worktreeName,
+                      worktreeBase,
+                      worktreeCopyFiles.split(",").map((item) => item.trim()).filter(Boolean),
+                    );
                     setWorktrees(await listWorktrees(secretProjectPath));
                     notify("Worktree created.");
                   } catch (err) {
                     notify(`Worktree create failed: ${String(err)}`);
                   } finally {
                     setWorktreeBusy(false);
+                  }
+                }}
+                onPreviewMerge={async () => {
+                  setWorktreeBusy(true);
+                  try {
+                    setWorktreePreview(await previewWorktreeMerge(secretProjectPath, worktreeName));
+                  } catch (err) {
+                    notify(`Merge preview failed: ${String(err)}`);
+                  } finally {
+                    setWorktreeBusy(false);
+                  }
+                }}
+                onMerge={async () => {
+                  if (!worktreePreview) {
+                    notify("Preview merge before merging.");
+                    return;
+                  }
+                  const confirmed = window.confirm(`Merge unclog/${worktreeName} back into the project?`);
+                  if (!confirmed) return;
+                  setWorktreeBusy(true);
+                  try {
+                    notify(await mergeWorktree(secretProjectPath, worktreeName));
+                  } catch (err) {
+                    notify(`Merge stopped: ${String(err)}`);
+                  } finally {
+                    setWorktreeBusy(false);
+                  }
+                }}
+                onPreviewDiscard={async () => {
+                  setWorktreeBusy(true);
+                  try {
+                    setWorktreePreview(await previewWorktreeDiscard(secretProjectPath, worktreeName));
+                  } catch (err) {
+                    notify(`Discard preview failed: ${String(err)}`);
+                  } finally {
+                    setWorktreeBusy(false);
+                  }
+                }}
+                onDiscard={async () => {
+                  if (!worktreePreview) {
+                    notify("Preview discard before removing a worktree.");
+                    return;
+                  }
+                  const confirmed = window.confirm(`Discard worktree ${worktreeName}?`);
+                  if (!confirmed) return;
+                  setWorktreeBusy(true);
+                  try {
+                    notify(await discardWorktree(secretProjectPath, worktreeName));
+                    setWorktrees(await listWorktrees(secretProjectPath));
+                  } catch (err) {
+                    notify(`Discard failed: ${String(err)}`);
+                  } finally {
+                    setWorktreeBusy(false);
+                  }
+                }}
+                onLaunch={async (path) => {
+                  try {
+                    notify(await launchWorktree(path, worktreeLaunchTool));
+                  } catch (err) {
+                    notify(`Launch failed: ${String(err)}`);
                   }
                 }}
               />
@@ -888,10 +1195,26 @@ export default function App() {
               <RuleSyncTab
                 syncPreview={syncPreview}
                 busy={rulesBusy}
+                master={rulesMaster}
+                ignoreMaster={rulesIgnoreMaster}
+                gitExclude={rulesGitExclude}
+                syncSkills={rulesSyncSkills}
+                onMasterChange={setRulesMaster}
+                onIgnoreMasterChange={setRulesIgnoreMaster}
+                onGitExcludeChange={setRulesGitExclude}
+                onSyncSkillsChange={setRulesSyncSkills}
                 onPreviewSync={async () => {
                   setRulesBusy(true);
                   try {
-                    setSyncPreview(await previewRulesSync(secretProjectPath));
+                    setSyncPreview(
+                      await previewRulesSync(
+                        secretProjectPath,
+                        rulesMaster,
+                        rulesIgnoreMaster,
+                        rulesGitExclude,
+                        rulesSyncSkills,
+                      ),
+                    );
                     notify("Rules sync preview ready. No files were changed.");
                   } catch (err) {
                     notify(`Rules sync preview failed: ${String(err)}`);
@@ -906,7 +1229,13 @@ export default function App() {
                   if (!confirmed) return;
                   setRulesBusy(true);
                   try {
-                    const written = await applyRulesSync(secretProjectPath);
+                    const written = await applyRulesSync(
+                      secretProjectPath,
+                      rulesMaster,
+                      rulesIgnoreMaster,
+                      rulesGitExclude,
+                      rulesSyncSkills,
+                    );
                     notify(`Updated ${written.length} rule files.`);
                   } catch (err) {
                     notify(`Rules sync failed: ${String(err)}`);
@@ -936,14 +1265,17 @@ export default function App() {
         </div>
         <div className="flex items-center gap-4">
           <span>{activeQuarantine} in quarantine</span>
-          <a
-            href="https://github.com/nAItiklearn/unclog/issues"
-            target="_blank"
-            rel="noreferrer"
+          <button
+            type="button"
+            onClick={() => {
+              void openExternalUrl("https://github.com/nAItiklearn/unclog/issues").catch(() => {
+                window.open("https://github.com/nAItiklearn/unclog/issues", "_blank", "noreferrer");
+              });
+            }}
             className="text-ink underline decoration-line underline-offset-4 hover:text-mute"
           >
             Report a changed path
-          </a>
+          </button>
         </div>
       </footer>
 

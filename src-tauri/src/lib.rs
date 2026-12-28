@@ -1,7 +1,14 @@
+pub mod broadcast;
+pub mod coldcompress;
 pub mod compress;
 pub mod datadir;
+#[cfg(test)]
+mod fixtures;
+pub mod mcpapply;
+pub mod parseconf;
 pub mod procutil;
 pub mod quota;
+pub mod registry;
 pub mod relocator;
 pub mod rulesync;
 pub mod safety;
@@ -9,9 +16,11 @@ pub mod scanner;
 pub mod secrets;
 pub mod sessions;
 pub mod timemachine;
+pub mod tokenizer;
 pub mod tokenxray;
 pub mod types;
 pub mod worktrees;
+pub mod wslconfig;
 
 use chrono::Utc;
 use std::{
@@ -223,12 +232,12 @@ fn build_drive_list(warnings: &mut Vec<String>) -> Vec<DriveInfo> {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn get_rules_bundle() -> Result<RulesBundle, String> {
     scanner::rules().map_err(|e| format!("failed to load bundled rules.json: {e}"))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn refresh_rules() -> Result<RulesRefreshResult, String> {
     let bundle = get_rules_bundle()?;
     Ok(RulesRefreshResult {
@@ -544,13 +553,29 @@ fn plan_relocation(request: RelocationRequest) -> Result<RelocationPlan, String>
                 "CLAUDE_CONFIG_DIR" => (".claude", "claude"),
                 _ => return Err(format!("Unsupported native env var `{env_var}`.")),
             };
-            let home = std::env::var("USERPROFILE").map_err(|_| "USERPROFILE not set".to_string())?;
+            let home =
+                std::env::var("USERPROFILE").map_err(|_| "USERPROFILE not set".to_string())?;
             let src = PathBuf::from(&home).join(rel);
             let bytes = measure_path_bytes(&src);
             let dest_free = dest_drive.as_ref().map(|d| d.free_bytes);
             let has_space = dest_free.is_some_and(|free| safety::drives::enough_space(free, bytes));
+            let dest = datadir::data_dir().ok().map(|base| base.join(folder_name));
+            let dest_on_drive = dest.as_ref().is_some_and(|path| {
+                path.to_string_lossy()
+                    .chars()
+                    .next()
+                    .map(|letter| letter.to_ascii_uppercase())
+                    == Some(ch)
+            });
             let blocking_reason = if !src.exists() {
                 Some("Source folder does not exist on C:.".to_string())
+            } else if dest.is_none() {
+                Some("Unclog data folder is not configured.".to_string())
+            } else if !dest_on_drive {
+                Some(
+                    "Configured Unclog data folder is not on the selected destination drive."
+                        .to_string(),
+                )
             } else if !has_space {
                 Some("Destination drive needs at least 1.2x free space.".to_string())
             } else {
@@ -561,7 +586,7 @@ fn plan_relocation(request: RelocationRequest) -> Result<RelocationPlan, String>
                 target_id: request.target_id,
                 label: format!("Native Tier 1 Move via `{env_var}` -> {ch}:"),
                 source_path: strip_extended_prefix(&src),
-                destination_path: Some(format!(r"{ch}:\UnclogData\{folder_name}")),
+                destination_path: dest.map(|path| strip_extended_prefix(&path)),
                 env_var: Some(env_var),
                 distro_name: None,
                 estimated_bytes: bytes,
@@ -588,14 +613,9 @@ fn plan_relocation(request: RelocationRequest) -> Result<RelocationPlan, String>
             destination_free_bytes: None,
             requires_shutdown: false,
             bitlocker_warning: None,
-            warnings: vec![
-                "Compresses 30+ day transcripts in place via zstd (70-85% reduction) without moving drives."
-                    .to_string(),
-            ],
-            can_execute: false,
-            blocking_reason: Some(
-                "Cold compression execution ships once cleaner/mod.rs zstd runner lands.".to_string(),
-            ),
+            warnings: coldcompress::preview().unwrap_or_else(|e| vec![e]),
+            can_execute: true,
+            blocking_reason: None,
         }),
     }
 }
@@ -650,10 +670,14 @@ fn execute_relocation(request: RelocationRequest) -> Result<RelocationResult, St
                 kind: RelocationKind::NativeEnvVar,
                 target_id: request.target_id,
                 source_path: env_var.clone(),
-                destination_path: Some(format!(r"{ch}:\UnclogData")),
+                destination_path: datadir::data_dir()
+                    .ok()
+                    .map(|path| strip_extended_prefix(&path)),
                 moved_bytes: bytes,
                 reclaimed_bytes: 0,
-                rollback_journal_path: Some(format!(r"{ch}:\UnclogData\*.rollback.jsonl")),
+                rollback_journal_path: datadir::data_dir().ok().map(|path| {
+                    format!("{}\\*.rollback.jsonl", strip_extended_prefix(&path))
+                }),
                 warnings: vec![
                     "C: rollback copy retained. Confirm deletion separately to reclaim space. Restart open terminals/IDEs so they inherit the updated user environment variable."
                         .to_string(),
@@ -695,7 +719,9 @@ fn execute_relocation(request: RelocationRequest) -> Result<RelocationResult, St
                 kind: RelocationKind::WslMove,
                 target_id: request.target_id,
                 source_path: distro.clone(),
-                destination_path: Some(format!(r"{ch}:\UnclogData\WSL\{distro}")),
+                destination_path: datadir::data_dir()
+                    .ok()
+                    .map(|path| strip_extended_prefix(&path.join("WSL").join(&distro))),
                 moved_bytes: 0,
                 reclaimed_bytes: 0,
                 rollback_journal_path: None,
@@ -706,10 +732,26 @@ fn execute_relocation(request: RelocationRequest) -> Result<RelocationResult, St
                 executed_at: Utc::now().to_rfc3339(),
             })
         }
-        RelocationKind::ColdCompress => Err(
-            "Cold compression execution activates once Codex finishes `cleaner/mod.rs`."
-                .to_string(),
-        ),
+        RelocationKind::ColdCompress => {
+            let moved = coldcompress::apply()?;
+            Ok(RelocationResult {
+                dry_run: false,
+                kind: RelocationKind::ColdCompress,
+                target_id: request.target_id,
+                source_path: "transcripts older than 30 days".to_string(),
+                destination_path: datadir::join("cold-transcripts")
+                    .ok()
+                    .map(|path| strip_extended_prefix(&path)),
+                moved_bytes: 0,
+                reclaimed_bytes: 0,
+                rollback_journal_path: None,
+                warnings: vec![format!(
+                    "Compressed {moved} cold transcripts into the Unclog data folder. Restore is available from the same folder."
+                )],
+                error: None,
+                executed_at: Utc::now().to_rfc3339(),
+            })
+        }
     }
 }
 
@@ -720,24 +762,51 @@ fn scan_secrets(project_path: Option<String>) -> Result<SecretScanReport, String
 }
 
 #[tauri::command(async)]
+fn preview_secret_remediation(project_path: Option<String>) -> Result<Vec<String>, String> {
+    let project = project_or_cwd(project_path)?;
+    secrets::preview_remediation(Some(project.to_string_lossy().into_owned()))
+}
+
+#[tauri::command(async)]
+fn apply_secret_remediation(project_path: Option<String>) -> Result<Vec<String>, String> {
+    let project = project_or_cwd(project_path)?;
+    secrets::apply_remediation(Some(project.to_string_lossy().into_owned()))
+}
+
+#[tauri::command(async)]
+fn rollback_secret_remediation() -> Result<String, String> {
+    secrets::rollback_remediation()
+}
+
+#[tauri::command(async)]
 fn scan_token_tax(project_path: Option<String>) -> Result<TokenTaxReport, String> {
     let project = project_or_cwd(project_path)?;
     tokenxray::scan(Some(project.to_string_lossy().into_owned()))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn list_mcp_profiles() -> Result<Vec<McpProfile>, String> {
     tokenxray::list_profiles()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn save_mcp_profile(profile: McpProfile) -> Result<Vec<McpProfile>, String> {
     tokenxray::save_profile(profile)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn preview_mcp_profile(profile_name: String) -> Result<Vec<String>, String> {
-    tokenxray::preview_profile(&profile_name)
+    mcpapply::preview(&profile_name)
+}
+
+#[tauri::command(async)]
+fn apply_mcp_profile(profile_name: String) -> Result<Vec<String>, String> {
+    mcpapply::apply(&profile_name)
+}
+
+#[tauri::command(async)]
+fn rollback_mcp_profile() -> Result<Vec<String>, String> {
+    mcpapply::rollback()
 }
 
 #[tauri::command(async)]
@@ -757,9 +826,64 @@ fn generate_handoff(project_path: Option<String>) -> Result<HandoffBrief, String
 }
 
 #[tauri::command(async)]
-fn scan_quota_burn(project_path: Option<String>) -> Result<QuotaBurnReport, String> {
+fn generate_handoff_selected(
+    project_path: Option<String>,
+    source_tool: Option<String>,
+    session_id: Option<String>,
+    token_budget: Option<u32>,
+) -> Result<HandoffBrief, String> {
     let project = project_or_cwd(project_path)?;
-    quota::scan(Some(project.to_string_lossy().into_owned()))
+    sessions::handoff_selected(
+        Some(project.to_string_lossy().into_owned()),
+        source_tool,
+        session_id,
+        token_budget.unwrap_or(1200),
+    )
+}
+
+#[tauri::command(async)]
+fn open_session(id: String) -> Result<String, String> {
+    sessions::open_session(&id)
+}
+
+#[tauri::command(async)]
+fn export_session(id: String) -> Result<String, String> {
+    sessions::export_session(&id)
+}
+
+#[tauri::command(async)]
+fn scan_quota_burn(
+    app: tauri::AppHandle,
+    project_path: Option<String>,
+) -> Result<QuotaBurnReport, String> {
+    let project = project_or_cwd(project_path)?;
+    let report = quota::scan(Some(project.to_string_lossy().into_owned()))?;
+    if !report.loop_alerts.is_empty() {
+        quota::notify_loops(&report.loop_alerts);
+        use tauri_plugin_notification::NotificationExt;
+        if let Some(alert) = report.loop_alerts.first() {
+            let _ = app
+                .notification()
+                .builder()
+                .title("Unclog runaway loop")
+                .body(alert)
+                .show();
+        }
+    }
+    Ok(report)
+}
+
+#[tauri::command(async)]
+fn preview_token_killer_fix(
+    project_path: Option<String>,
+    killer: String,
+) -> Result<String, String> {
+    quota::preview_token_killer_fix(&project_or_cwd(project_path)?, &killer)
+}
+
+#[tauri::command(async)]
+fn apply_token_killer_fix(project_path: Option<String>, killer: String) -> Result<String, String> {
+    quota::apply_token_killer_fix(&project_or_cwd(project_path)?, &killer)
 }
 
 #[tauri::command(async)]
@@ -768,12 +892,12 @@ fn create_snapshot(project_path: Option<String>) -> Result<SnapshotInfo, String>
     timemachine::create(&project)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn list_snapshots() -> Result<Vec<SnapshotInfo>, String> {
     timemachine::list()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn preview_snapshot_restore(
     snapshot_id: String,
     project_path: Option<String>,
@@ -788,43 +912,116 @@ fn restore_snapshot(snapshot_id: String, project_path: Option<String>) -> Result
     timemachine::restore_to(&snapshot_id, &project, None)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn list_worktrees(project_path: Option<String>) -> Result<Vec<WorktreeInfo>, String> {
     let project = project_or_cwd(project_path)?;
     worktrees::list(&project)
 }
 
-#[tauri::command]
-fn preview_worktree(project_path: Option<String>, name: String) -> Result<String, String> {
+#[tauri::command(async)]
+fn preview_worktree(
+    project_path: Option<String>,
+    name: String,
+    base_branch: Option<String>,
+    copy_files: Option<Vec<String>>,
+) -> Result<String, String> {
     let project = project_or_cwd(project_path)?;
-    worktrees::preview_create(&project, &name)
+    worktrees::preview_create(
+        &project,
+        &name,
+        base_branch.as_deref().unwrap_or("HEAD"),
+        &copy_files.unwrap_or_else(|| vec![".env".into(), ".env.local".into()]),
+    )
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn worktree_overlap_warning(project_path: Option<String>) -> Result<String, String> {
     let project = project_or_cwd(project_path)?;
     Ok(worktrees::overlap_warning(&project))
 }
 
 #[tauri::command(async)]
-fn create_worktree(project_path: Option<String>, name: String) -> Result<WorktreeInfo, String> {
+fn create_worktree(
+    project_path: Option<String>,
+    name: String,
+    base_branch: Option<String>,
+    copy_files: Option<Vec<String>>,
+) -> Result<WorktreeInfo, String> {
     let project = project_or_cwd(project_path)?;
-    worktrees::create(&project, &name)
-}
-
-#[tauri::command]
-fn preview_rules_sync(project_path: Option<String>) -> Result<Vec<SyncPreview>, String> {
-    let project = project_or_cwd(project_path)?;
-    rulesync::preview(&project)
+    worktrees::create(
+        &project,
+        &name,
+        base_branch.as_deref().unwrap_or("HEAD"),
+        &copy_files.unwrap_or_else(|| vec![".env".into(), ".env.local".into()]),
+    )
 }
 
 #[tauri::command(async)]
-fn apply_rules_sync(project_path: Option<String>) -> Result<Vec<String>, String> {
-    let project = project_or_cwd(project_path)?;
-    rulesync::apply_to(&project)
+fn preview_worktree_merge(project_path: Option<String>, name: String) -> Result<String, String> {
+    worktrees::preview_merge(&project_or_cwd(project_path)?, &name)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
+fn merge_worktree(project_path: Option<String>, name: String) -> Result<String, String> {
+    worktrees::merge_back(&project_or_cwd(project_path)?, &name)
+}
+
+#[tauri::command(async)]
+fn preview_worktree_discard(project_path: Option<String>, name: String) -> Result<String, String> {
+    worktrees::preview_discard(&project_or_cwd(project_path)?, &name)
+}
+
+#[tauri::command(async)]
+fn discard_worktree(project_path: Option<String>, name: String) -> Result<String, String> {
+    worktrees::discard(&project_or_cwd(project_path)?, &name)
+}
+
+#[tauri::command(async)]
+fn launch_worktree(path: String, tool: String) -> Result<String, String> {
+    worktrees::launch(Path::new(&path), &tool)
+}
+
+#[tauri::command(async)]
+fn preview_rules_sync(
+    project_path: Option<String>,
+    master: Option<String>,
+    ignore_master: Option<String>,
+    git_exclude: Option<bool>,
+    sync_skills: Option<bool>,
+) -> Result<Vec<SyncPreview>, String> {
+    let project = project_or_cwd(project_path)?;
+    rulesync::preview_with(
+        &project,
+        &rulesync::SyncOptions {
+            master: master.unwrap_or_else(|| "AGENTS.md".to_string()),
+            ignore_master,
+            git_exclude: git_exclude.unwrap_or(false),
+            sync_skills: sync_skills.unwrap_or(true),
+        },
+    )
+}
+
+#[tauri::command(async)]
+fn apply_rules_sync(
+    project_path: Option<String>,
+    master: Option<String>,
+    ignore_master: Option<String>,
+    git_exclude: Option<bool>,
+    sync_skills: Option<bool>,
+) -> Result<Vec<String>, String> {
+    let project = project_or_cwd(project_path)?;
+    rulesync::apply_with(
+        &project,
+        &rulesync::SyncOptions {
+            master: master.unwrap_or_else(|| "AGENTS.md".to_string()),
+            ignore_master,
+            git_exclude: git_exclude.unwrap_or(false),
+            sync_skills: sync_skills.unwrap_or(true),
+        },
+    )
+}
+
+#[tauri::command(async)]
 fn preview_lzx_compress(path: String) -> Result<CompressPreview, String> {
     compress::preview(Path::new(&path))
 }
@@ -849,7 +1046,7 @@ fn set_data_dir(path: String) -> Result<String, String> {
     datadir::set_data_dir(Path::new(&path)).map(|value| value.to_string_lossy().into_owned())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn snapshot_file_diff(
     snapshot_id: String,
     project_path: Option<String>,
@@ -858,7 +1055,7 @@ fn snapshot_file_diff(
     timemachine::file_diff(&snapshot_id, &project_or_cwd(project_path)?, &relative)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn read_wsl_ram() -> Result<String, String> {
     let mut system = sysinfo::System::new();
     system.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
@@ -878,16 +1075,34 @@ fn read_wsl_ram() -> Result<String, String> {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn read_wslconfig() -> Result<String, String> {
-    let Some(home) = std::env::var_os("USERPROFILE") else {
-        return Err("USERPROFILE is not set.".to_string());
-    };
-    let path = PathBuf::from(home).join(".wslconfig");
-    if !path.exists() {
-        return Ok("No .wslconfig file is present on this laptop.".to_string());
-    }
-    fs::read_to_string(&path).map_err(|e| format!("Could not read .wslconfig: {e}"))
+    wslconfig::read()
+}
+
+#[tauri::command(async)]
+fn preview_wslconfig(memory: String, processors: String) -> Result<String, String> {
+    wslconfig::preview(&memory, &processors)
+}
+
+#[tauri::command(async)]
+fn apply_wslconfig(memory: String, processors: String) -> Result<String, String> {
+    wslconfig::apply(&memory, &processors)
+}
+
+#[tauri::command(async)]
+fn preview_cold_compress() -> Result<Vec<String>, String> {
+    coldcompress::preview()
+}
+
+#[tauri::command(async)]
+fn apply_cold_compress() -> Result<u32, String> {
+    coldcompress::apply()
+}
+
+#[tauri::command(async)]
+fn restore_cold_compress(id: String) -> Result<String, String> {
+    coldcompress::restore(&id)
 }
 
 #[tauri::command(async)]
@@ -957,6 +1172,41 @@ fn export_diagnostic_log(
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .setup(|app| {
+            use tauri::Emitter;
+            use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+            let handle = app.handle().clone();
+            let hotkey_handle = handle.clone();
+            let _ = handle.global_shortcut().on_shortcut(
+                "ctrl+shift+h",
+                move |_app, _shortcut, event| {
+                    if event.state == ShortcutState::Pressed {
+                        let _ = hotkey_handle.emit("unclog-handoff-hotkey", ());
+                    }
+                },
+            );
+            std::thread::spawn(move || loop {
+                std::thread::sleep(std::time::Duration::from_secs(60));
+                if let Ok(report) = quota::scan(None) {
+                    if !report.loop_alerts.is_empty() {
+                        quota::notify_loops(&report.loop_alerts);
+                        use tauri_plugin_notification::NotificationExt;
+                        if let Some(alert) = report.loop_alerts.first() {
+                            let _ = handle
+                                .notification()
+                                .builder()
+                                .title("Unclog runaway loop")
+                                .body(alert)
+                                .show();
+                        }
+                    }
+                }
+            });
+            Ok(())
+        })
         .manage(AppState::default())
         .invoke_handler(tauri::generate_handler![
             get_rules_bundle,
@@ -971,14 +1221,24 @@ pub fn run() {
             discard_relocation_rollback,
             export_diagnostic_log,
             scan_secrets,
+            preview_secret_remediation,
+            apply_secret_remediation,
+            rollback_secret_remediation,
             scan_token_tax,
             list_mcp_profiles,
             save_mcp_profile,
             preview_mcp_profile,
+            apply_mcp_profile,
+            rollback_mcp_profile,
             rebuild_session_index,
             search_sessions,
             generate_handoff,
+            generate_handoff_selected,
+            open_session,
+            export_session,
             scan_quota_burn,
+            preview_token_killer_fix,
+            apply_token_killer_fix,
             create_snapshot,
             list_snapshots,
             preview_snapshot_restore,
@@ -987,6 +1247,11 @@ pub fn run() {
             preview_worktree,
             worktree_overlap_warning,
             create_worktree,
+            preview_worktree_merge,
+            merge_worktree,
+            preview_worktree_discard,
+            discard_worktree,
+            launch_worktree,
             preview_rules_sync,
             apply_rules_sync,
             preview_lzx_compress,
@@ -996,6 +1261,11 @@ pub fn run() {
             set_data_dir,
             snapshot_file_diff,
             read_wslconfig,
+            preview_wslconfig,
+            apply_wslconfig,
+            preview_cold_compress,
+            apply_cold_compress,
+            restore_cold_compress,
             read_wsl_ram,
         ])
         .run(tauri::generate_context!())

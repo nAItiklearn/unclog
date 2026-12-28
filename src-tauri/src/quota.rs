@@ -13,11 +13,11 @@ const WINDOW: Duration = Duration::from_secs(5 * 60 * 60);
 const LOOP_WINDOW: ChronoDuration = ChronoDuration::minutes(3);
 
 fn env_path(key: &str, relative: &str) -> Option<PathBuf> {
-    Some(PathBuf::from(std::env::var_os(key)?).join(relative))
+    crate::registry::env_path(key, relative)
 }
 
 fn estimate_tokens(text: &str) -> u32 {
-    (text.chars().count() as u32).div_ceil(4)
+    crate::tokenizer::count_tokens(text)
 }
 
 fn parse_time(raw: &str) -> Option<DateTime<Utc>> {
@@ -41,6 +41,52 @@ fn recent_file(path: &Path, window: Duration) -> bool {
             Err(_) => true,
         })
         .unwrap_or(false)
+}
+
+fn usage_tokens(value: &Value) -> Option<u32> {
+    let pointers = [
+        "/payload/info/total_token_usage/total_tokens",
+        "/payload/info/last_token_usage/total_tokens",
+        "/token_count",
+        "/message/usage/input_tokens",
+        "/usage/input_tokens",
+        "/tokens/input",
+    ];
+    for pointer in pointers {
+        if let Some(number) = value.pointer(pointer).and_then(Value::as_u64) {
+            let output = value
+                .pointer("/message/usage/output_tokens")
+                .or_else(|| value.pointer("/usage/output_tokens"))
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            return Some(number.saturating_add(output) as u32);
+        }
+    }
+    None
+}
+
+fn failed_tool_event(value: &Value, line: &str) -> Option<String> {
+    let kind = value
+        .get("type")
+        .or_else(|| value.get("event"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let failed = value
+        .get("is_error")
+        .or_else(|| value.get("isError"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+        || kind.contains("error")
+        || kind.contains("fail")
+        || value
+            .pointer("/payload/type")
+            .and_then(Value::as_str)
+            .is_some_and(|text| text.to_ascii_lowercase().contains("error"));
+    if !failed {
+        return None;
+    }
+    error_signature(line)
 }
 
 fn error_signature(line: &str) -> Option<String> {
@@ -106,6 +152,8 @@ struct ScanAcc {
     by_tool: HashMap<String, u32>,
     loops: Vec<String>,
     loop_hits: HashMap<String, Vec<DateTime<Utc>>>,
+    first_seen: Option<DateTime<Utc>>,
+    last_seen: Option<DateTime<Utc>>,
 }
 
 impl ScanAcc {
@@ -150,23 +198,33 @@ fn scan_jsonl_dir(tool: &str, root: &Path, now: DateTime<Utc>, acc: &mut ScanAcc
                     continue;
                 }
             }
-            acc.add(tool, estimate_tokens(line));
-            if let (Some(when), Some(signature)) = (stamp, error_signature(line)) {
-                record_loop(
-                    tool,
-                    path,
-                    when,
-                    signature,
-                    &mut acc.loop_hits,
-                    &mut acc.loops,
-                );
+            let tokens = parsed
+                .as_ref()
+                .and_then(usage_tokens)
+                .unwrap_or_else(|| estimate_tokens(line));
+            acc.add(tool, tokens);
+            if let Some(when) = stamp {
+                acc.first_seen = Some(acc.first_seen.map(|old| old.min(when)).unwrap_or(when));
+                acc.last_seen = Some(acc.last_seen.map(|old| old.max(when)).unwrap_or(when));
+            }
+            if let (Some(when), Some(value)) = (stamp, parsed.as_ref()) {
+                if let Some(signature) = failed_tool_event(value, line) {
+                    record_loop(
+                        tool,
+                        path,
+                        when,
+                        signature,
+                        &mut acc.loop_hits,
+                        &mut acc.loops,
+                    );
+                }
             }
         }
     }
 }
 
 fn scan_opencode(now: DateTime<Utc>, acc: &mut ScanAcc, warnings: &mut Vec<String>) {
-    let Some(path) = env_path("USERPROFILE", r".local\share\opencode\opencode.db") else {
+    let Some(path) = crate::registry::opencode_db() else {
         warnings.push("USERPROFILE is not set; OpenCode quota scan skipped.".to_string());
         return;
     };
@@ -196,17 +254,24 @@ fn scan_opencode(now: DateTime<Utc>, acc: &mut ScanAcc, warnings: &mut Vec<Strin
         return;
     };
     for row in rows.flatten() {
-        acc.add("OpenCode", estimate_tokens(&row.1));
+        let parsed = serde_json::from_str::<Value>(&row.1).ok();
+        let tokens = parsed
+            .as_ref()
+            .and_then(usage_tokens)
+            .unwrap_or_else(|| estimate_tokens(&row.1));
+        acc.add("OpenCode", tokens);
         if let Some(when) = DateTime::<Utc>::from_timestamp_millis(row.0) {
-            if let Some(signature) = error_signature(&row.1) {
-                record_loop(
-                    "OpenCode",
-                    &path,
-                    when,
-                    signature,
-                    &mut acc.loop_hits,
-                    &mut acc.loops,
-                );
+            if let Some(value) = parsed.as_ref() {
+                if let Some(signature) = failed_tool_event(value, &row.1) {
+                    record_loop(
+                        "OpenCode",
+                        &path,
+                        when,
+                        signature,
+                        &mut acc.loop_hits,
+                        &mut acc.loops,
+                    );
+                }
             }
         }
     }
@@ -294,20 +359,28 @@ pub fn scan(project_path: Option<String>) -> Result<QuotaBurnReport, String> {
         by_tool: HashMap::new(),
         loops: Vec::new(),
         loop_hits: HashMap::new(),
+        first_seen: None,
+        last_seen: None,
     };
     let mut warnings = Vec::new();
 
-    if let Some(root) = env_path("USERPROFILE", r".codex\sessions") {
+    if let Some(root) = crate::registry::tool_home("codex").map(|home| home.join("sessions")) {
         if !root.exists() {
             warnings.push("Codex sessions folder missing".to_string());
         }
         scan_jsonl_dir("OpenAI Codex", &root, now, &mut acc);
     }
-    if let Some(root) = env_path("USERPROFILE", r".claude\projects") {
+    if let Some(root) = crate::registry::tool_home("claude-code").map(|home| home.join("projects"))
+    {
         if !root.exists() {
             warnings.push("Claude Code projects folder missing".to_string());
         }
         scan_jsonl_dir("Claude Code", &root, now, &mut acc);
+    }
+    for (tool, root) in crate::registry::session_roots() {
+        if tool.contains("Copilot") || tool.contains("Gemini") || tool.contains("Claude Desktop") {
+            scan_jsonl_dir(&tool, &root, now, &mut acc);
+        }
     }
     scan_opencode(now, &mut acc, &mut warnings);
     if let Some(root) = env_path("APPDATA", r"Cursor\User\workspaceStorage") {
@@ -337,6 +410,16 @@ pub fn scan(project_path: Option<String>) -> Result<QuotaBurnReport, String> {
         warnings.push("Windsurf workspaceStorage is missing or empty on this laptop.".to_string());
     }
 
+    let by_tool: Vec<String> = acc
+        .by_tool
+        .iter()
+        .map(|(tool, tokens)| format!("{tool}: {tokens} tokens"))
+        .collect();
+    let minutes = match (acc.first_seen, acc.last_seen) {
+        (Some(first), Some(last)) => last.signed_duration_since(first).num_minutes().max(1) as u32,
+        _ => 1,
+    };
+    let velocity = acc.tokens / minutes;
     let hottest_tool = acc
         .by_tool
         .into_iter()
@@ -358,7 +441,75 @@ pub fn scan(project_path: Option<String>) -> Result<QuotaBurnReport, String> {
         token_killers: token_killers(&project),
         warnings,
         scanned_at: now.to_rfc3339(),
+        by_tool,
+        velocity_tokens_per_min: velocity,
     })
+}
+
+pub fn notify_loops(alerts: &[String]) {
+    if alerts.is_empty() {
+        return;
+    }
+    let stamp_path = crate::datadir::join("quota-alerts.json").ok();
+    let mut seen: Vec<String> = stamp_path
+        .as_ref()
+        .and_then(|path| fs::read_to_string(path).ok())
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default();
+    for alert in alerts {
+        if seen.iter().any(|item| item == alert) {
+            continue;
+        }
+        let _ = notify_rust_fallback(alert);
+        seen.push(alert.clone());
+    }
+    if let Some(path) = stamp_path {
+        let _ = fs::write(
+            path,
+            serde_json::to_string(&seen).unwrap_or_else(|_| "[]".into()),
+        );
+    }
+}
+
+fn notify_rust_fallback(alert: &str) -> Result<(), String> {
+    // Native toast is sent from the Tauri command with the notification plugin.
+    let _ = alert;
+    Ok(())
+}
+
+pub fn preview_token_killer_fix(project: &Path, killer: &str) -> Result<String, String> {
+    let project =
+        crate::safety::paths::checked(project).map_err(|e| format!("Project path blocked: {e}"))?;
+    if killer.contains("Missing .cursorignore") {
+        return Ok(format!(
+            "Would create {}\\.cursorignore after confirmation.",
+            project.display()
+        ));
+    }
+    if killer.contains("lockfile")
+        || killer.contains("Cargo.lock")
+        || killer.contains("package-lock")
+    {
+        return Ok(format!(
+            "Would add the lockfile to ignore files in {} after confirmation.",
+            project.display()
+        ));
+    }
+    Ok("No automatic fix is available for this token killer.".to_string())
+}
+
+pub fn apply_token_killer_fix(project: &Path, killer: &str) -> Result<String, String> {
+    let project =
+        crate::safety::paths::checked(project).map_err(|e| format!("Project path blocked: {e}"))?;
+    if killer.contains("Missing .cursorignore") {
+        let path = project.join(".cursorignore");
+        if path.exists() {
+            return Ok(".cursorignore already exists.".to_string());
+        }
+        fs::write(&path, "target/\nnode_modules/\ndist/\n").map_err(|e| e.to_string())?;
+        return Ok(format!("Created {}", path.display()));
+    }
+    Err("This token killer has no one-click write action.".to_string())
 }
 
 #[cfg(test)]
@@ -378,7 +529,7 @@ mod tests {
                 .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
             writeln!(
                 file,
-                "{{\"timestamp\":\"{stamp}\",\"error\":\"cargo test failed\"}}"
+                "{{\"timestamp\":\"{stamp}\",\"type\":\"error\",\"is_error\":true,\"error\":\"cargo test failed\"}}"
             )
             .expect("write");
         }
@@ -389,6 +540,8 @@ mod tests {
             by_tool: HashMap::new(),
             loops: Vec::new(),
             loop_hits: HashMap::new(),
+            first_seen: None,
+            last_seen: None,
         };
         scan_jsonl_dir("Test", &dir, now, &mut acc);
         assert_eq!(acc.events, 4);
@@ -408,7 +561,7 @@ mod tests {
                 .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
             writeln!(
                 file,
-                "{{\"timestamp\":\"{stamp}\",\"error\":\"cargo test failed\"}}"
+                "{{\"timestamp\":\"{stamp}\",\"type\":\"error\",\"is_error\":true,\"error\":\"cargo test failed\"}}"
             )
             .expect("write");
         }
@@ -419,8 +572,37 @@ mod tests {
             by_tool: HashMap::new(),
             loops: Vec::new(),
             loop_hits: HashMap::new(),
+            first_seen: None,
+            last_seen: None,
         };
         scan_jsonl_dir("Test", &dir, now, &mut acc);
         assert!(acc.loops.is_empty());
+    }
+
+    #[test]
+    fn reads_codex_and_claude_usage_fields() {
+        let codex = serde_json::json!({
+            "payload": { "info": { "total_token_usage": { "total_tokens": 42 } } }
+        });
+        assert_eq!(usage_tokens(&codex), Some(42));
+        let claude = serde_json::json!({
+            "message": { "usage": { "input_tokens": 10, "output_tokens": 5 } }
+        });
+        assert_eq!(usage_tokens(&claude), Some(15));
+        let normal = serde_json::json!({ "type": "message", "text": "hello" });
+        assert!(failed_tool_event(&normal, "{\"type\":\"message\"}").is_none());
+    }
+
+    #[test]
+    fn notify_loops_records_one_alert_per_loop() {
+        let root = crate::datadir::test_tmp("quota-notify");
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).expect("dir");
+        crate::datadir::set_test_data_dir(Some(root.clone()));
+        notify_loops(&["fixture loop".to_string()]);
+        notify_loops(&["fixture loop".to_string()]);
+        let stamp = fs::read_to_string(root.join("quota-alerts.json")).expect("stamp");
+        assert_eq!(stamp.matches("fixture loop").count(), 1);
+        crate::datadir::set_test_data_dir(None);
     }
 }

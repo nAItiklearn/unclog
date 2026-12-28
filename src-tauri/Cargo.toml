@@ -32,6 +32,7 @@ windows-sys = { version = "0.60", features = [
   "Win32_System_IO",
   "Win32_System_RestartManager",
   "Win32_System_Threading",
+  "Win32_UI_WindowsAndMessaging",
   "Wdk_Storage_FileSystem",
 ] }
 jwalk = "0.9.0"
@@ -39,6 +40,12 @@ regex = "1"
 rusqlite = { version = "0.32", features = ["bundled"] }
 blake3 = "1"
 ignore = "0.4"
+toml = "0.8"
+serde_yaml = "0.9"
+tiktoken-rs = "0.6"
+tauri-plugin-notification = "2"
+tauri-plugin-opener = "2"
+tauri-plugin-global-shortcut = "2"
 
 [profile.release]
 codegen-units = 1

@@ -1,5 +1,5 @@
 use crate::types::{BitLockerStatus, DriveInfo};
-use std::{io, process::Command, ptr::null_mut};
+use std::{io, path::PathBuf, process::Command, ptr::null_mut};
 use windows_sys::Win32::Storage::FileSystem::{
     GetDiskFreeSpaceExW, GetDriveTypeW, GetVolumeInformationW,
 };
@@ -41,6 +41,37 @@ pub fn volume(letter: char) -> io::Result<(u64, u64, bool)> {
     Ok((free, total, format.starts_with(&[78, 84, 70, 83, 0])))
 }
 
+fn manage_bde_status() -> String {
+    let mut command = Command::new(r"C:\Windows\System32\manage-bde.exe");
+    crate::procutil::hide_window(&mut command);
+    let Ok(output) = command.arg("-status").output() else {
+        return String::new();
+    };
+    let text = String::from_utf8_lossy(&output.stdout);
+    let mut current = None;
+    let mut lines = Vec::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if let Some(letter) = trimmed
+            .strip_prefix("Volume ")
+            .and_then(|rest| rest.chars().next())
+            .filter(|ch| ch.is_ascii_alphabetic())
+        {
+            current = Some(letter.to_ascii_uppercase());
+        }
+        if trimmed.to_ascii_lowercase().contains("protection on") {
+            if let Some(letter) = current {
+                lines.push(format!("{letter}: 1"));
+            }
+        } else if trimmed.to_ascii_lowercase().contains("protection off") {
+            if let Some(letter) = current {
+                lines.push(format!("{letter}: 0"));
+            }
+        }
+    }
+    lines.join("\n")
+}
+
 fn protection(data: &str, letter: char) -> Option<bool> {
     let key = format!("{letter}:");
     data.lines().find_map(|line| {
@@ -56,10 +87,31 @@ fn protection(data: &str, letter: char) -> Option<bool> {
     })
 }
 
+pub fn system_drive_letter() -> char {
+    std::env::var("SystemDrive")
+        .ok()
+        .and_then(|value| value.chars().next())
+        .map(|ch| ch.to_ascii_uppercase())
+        .filter(|ch| ch.is_ascii_uppercase())
+        .unwrap_or('C')
+}
+
+pub fn windows_dir() -> PathBuf {
+    std::env::var_os("SystemRoot")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"))
+}
+
 pub fn drive_info() -> io::Result<Vec<DriveInfo>> {
-    let status=Command::new(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe")
+    let system = system_drive_letter();
+    let mut cim = Command::new(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe");
+    crate::procutil::hide_window(&mut cim);
+    let mut status = cim
         .args(["-NoProfile","-NonInteractive","-Command",r"Get-CimInstance -Namespace root\CIMV2\Security\MicrosoftVolumeEncryption -ClassName Win32_EncryptableVolume -ErrorAction Stop | ForEach-Object { '{0} {1}' -f $_.DriveLetter,$_.ProtectionStatus }"])
         .output().ok().filter(|out|out.status.success()).map(|out|String::from_utf8_lossy(&out.stdout).into_owned()).unwrap_or_default();
+    if status.trim().is_empty() {
+        status = manage_bde_status();
+    }
     let mut drives = Vec::new();
     for letter in 'A'..='Z' {
         match volume(letter) {
@@ -70,7 +122,7 @@ pub fn drive_info() -> io::Result<Vec<DriveInfo>> {
                 total_bytes: total,
                 is_fixed: true,
                 is_ntfs: ntfs,
-                is_system_drive: letter == 'C',
+                is_system_drive: letter == system,
                 bitlocker_status: match protection(&status, letter) {
                     Some(true) => BitLockerStatus::Encrypted,
                     Some(false) => BitLockerStatus::Unencrypted,

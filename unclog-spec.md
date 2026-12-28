@@ -219,7 +219,7 @@ unclog/
     src/
       main.rs
       scanner/
-        manifest.rs               # Bundled + Ed25519 signed remote rules.json loader
+        manifest.rs               # Bundled local rules.json loader
         sessions.rs               # Fast JSONL/SQLite metadata + orphan + git worktree checks
         heuristics.rs             # Auto Detected Heavy Folder Radar (>250 MB)
         wsl.rs                    # ext4.vhdx detection, compact, and wsl --move

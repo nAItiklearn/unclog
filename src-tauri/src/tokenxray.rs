@@ -9,8 +9,7 @@ use std::{
 const CONTEXT_WINDOW: u32 = 200_000;
 
 fn estimate_tokens(text: &str) -> u32 {
-    let chars = text.chars().count() as u32;
-    chars.div_ceil(4).max(if text.is_empty() { 0 } else { 1 })
+    crate::tokenizer::count_tokens(text)
 }
 
 fn display_path(path: &Path) -> String {
@@ -20,7 +19,7 @@ fn display_path(path: &Path) -> String {
 }
 
 fn env_path(key: &str, relative: &str) -> Option<PathBuf> {
-    Some(PathBuf::from(std::env::var_os(key)?).join(relative))
+    crate::registry::env_path(key, relative)
 }
 
 fn profiles_path() -> PathBuf {
@@ -168,8 +167,22 @@ pub fn scan(project_path: Option<String>) -> Result<TokenTaxReport, String> {
         ),
     ];
 
+    let mut configs: Vec<(String, Option<PathBuf>, bool)> = configs
+        .into_iter()
+        .map(|(tool, path, toml)| (tool.to_string(), path, toml))
+        .collect();
+    for (tool, _surface, path, format) in crate::registry::config_targets() {
+        if !configs
+            .iter()
+            .any(|(_, existing, _)| existing.as_ref() == Some(&path))
+        {
+            configs.push((tool, Some(path), format == "toml"));
+        }
+    }
+
     for (tool, path, toml) in configs {
         let Some(path) = path else { continue };
+        let tool = tool.as_str();
         match read_text(&path) {
             Ok(Some(text)) => {
                 let servers = if toml {
@@ -213,7 +226,8 @@ pub fn scan(project_path: Option<String>) -> Result<TokenTaxReport, String> {
         ("Gemini CLI / Antigravity", "GEMINI.md"),
         ("Windsurf", ".windsurfrules"),
         ("VS Code / Copilot", r".github\copilot-instructions.md"),
-        ("Cursor", r".cursor\rules\codex-workflow.mdc"),
+        ("Cursor", r".cursor\rules"),
+        ("Aider", ".aider.conf.yml"),
     ];
     for (tool, relative) in rule_files {
         push_file_item(
@@ -242,7 +256,7 @@ pub fn scan(project_path: Option<String>) -> Result<TokenTaxReport, String> {
     }
 
     let mut missing_ignores = Vec::new();
-    for ignore in [".cursorignore", ".claudeignore", ".geminiignore"] {
+    for ignore in [".cursorignore", ".geminiignore", ".aiderignore"] {
         if !project.join(ignore).exists() {
             missing_ignores.push(format!("{}\\{ignore}", display_path(&project)));
         }
@@ -407,8 +421,8 @@ mod tests {
     #[test]
     fn estimates_tokens_from_text() {
         assert_eq!(estimate_tokens(""), 0);
-        assert_eq!(estimate_tokens("abcd"), 1);
-        assert_eq!(estimate_tokens("abcdefgh"), 2);
+        assert!(estimate_tokens("abcd") >= 1);
+        assert!(estimate_tokens("hello world") >= 2);
     }
 
     #[test]

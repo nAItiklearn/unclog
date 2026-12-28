@@ -168,13 +168,24 @@ pub fn relocate(key: &str, letter: char, allow_unprotected: bool) -> io::Result<
         return Err(io::Error::other("insufficient space"));
     }
     locks::probe(&home, &src)?;
-    let base = PathBuf::from(format!(r"{letter}:\UnclogData"));
+    let base = crate::datadir::data_dir().map_err(io::Error::other)?;
+    let dest_letter = base
+        .to_string_lossy()
+        .chars()
+        .next()
+        .map(|ch| ch.to_ascii_uppercase())
+        .ok_or(io::ErrorKind::InvalidInput)?;
+    if dest_letter != letter {
+        return Err(io::Error::other(
+            "configured Unclog data folder is not on the selected destination drive",
+        ));
+    }
     let base = crate::safety::acl::ensure_private_dir(&base)?;
     let dest = base.join(name);
     if dest.try_exists()? {
         return Err(io::ErrorKind::AlreadyExists.into());
     }
-    let value = format!(r"{letter}:\UnclogData\{name}");
+    let value = dest.to_string_lossy().into_owned();
     let journal_path = base.join(format!("{name}.rollback.jsonl"));
     let mut journal = fs::File::create_new(&journal_path)?;
     writeln!(
@@ -195,6 +206,7 @@ pub fn relocate(key: &str, letter: char, allow_unprotected: bool) -> io::Result<
             return Err(io::Error::other("environment changed during copy"));
         }
         env.set_value(key, &value)?;
+        let _ = crate::broadcast::setting_change();
         Ok(bytes)
     })();
     if finished.is_err() {
@@ -218,15 +230,15 @@ pub fn discard_rollback(key: &str) -> io::Result<u64> {
     if dest.starts_with(r"\\?\C:\") || !dest.starts_with(r"\\?\") {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
-    let letter = dest
-        .to_string_lossy()
-        .chars()
-        .nth(4)
-        .ok_or(io::ErrorKind::InvalidInput)?
-        .to_ascii_uppercase();
-    let expected = paths::checked(&PathBuf::from(format!(r"{letter}:\UnclogData\{name}")))?;
+    let expected = paths::checked(
+        &crate::datadir::data_dir()
+            .map_err(io::Error::other)?
+            .join(name),
+    )?;
     if !paths::same_path(&dest, &expected) {
-        return Err(io::Error::other("environment does not point at UnclogData"));
+        return Err(io::Error::other(
+            "environment does not point at the configured Unclog data folder",
+        ));
     }
     let processes = locks::snapshot();
     if locks::blocker(&processes, exe, &[]).is_some()

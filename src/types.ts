@@ -62,6 +62,7 @@ export interface WslDistroInfo {
   reclaimable_estimate_bytes: number;
   drive_letter: string;
   version: number;
+  compact_note: string;
 }
 
 export interface ScanReport {
@@ -290,6 +291,8 @@ export interface QuotaBurnReport {
   token_killers: string[];
   warnings: string[];
   scanned_at: string;
+  by_tool: string[];
+  velocity_tokens_per_min: number;
 }
 
 export interface SnapshotInfo {

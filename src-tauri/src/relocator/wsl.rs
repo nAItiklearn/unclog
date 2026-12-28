@@ -47,6 +47,7 @@ fn registered(name: &str) -> io::Result<(PathBuf, u64)> {
 }
 
 fn run(command: &mut Command) -> io::Result<()> {
+    crate::procutil::hide_window(command);
     let output = command.output()?;
     if !output.status.success() {
         return Err(io::Error::other(format!(
@@ -55,6 +56,10 @@ fn run(command: &mut Command) -> io::Result<()> {
         )));
     }
     Ok(())
+}
+
+fn admin_hint() -> &'static str {
+    "WSL compaction usually needs Administrator rights for Optimize-VHD or diskpart. Re-run Unclog as Administrator if Windows denies access."
 }
 
 /// None selects in-place compaction. Preview does not shut down WSL or create folders.
@@ -132,6 +137,7 @@ pub fn compact(name: &str) -> io::Result<()> {
         return Err(io::Error::other("disk changed"));
     }
     let mut ps = Command::new(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe");
+    crate::procutil::hide_window(&mut ps);
     ps.env("UNCLOG_DISK",&disk).args(["-NoProfile","-NonInteractive","-Command",
         "if (!(Get-Command Optimize-VHD -ErrorAction SilentlyContinue)) { exit 42 }; Optimize-VHD -Path $env:UNCLOG_DISK -Mode Full -ErrorAction Stop"]);
     let status = ps.output()?.status;
@@ -139,13 +145,15 @@ pub fn compact(name: &str) -> io::Result<()> {
         return Ok(());
     }
     if status.code() != Some(42) {
-        return Err(io::Error::other("Optimize-VHD failed"));
+        return Err(io::Error::other(format!(
+            "Optimize-VHD failed. {}",
+            admin_hint()
+        )));
     }
     let script = diskpart_input(disk.to_str().ok_or(io::ErrorKind::InvalidInput)?)?;
-    let mut child = Command::new(r"C:\Windows\System32\diskpart.exe")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()?;
+    let mut child = Command::new(r"C:\Windows\System32\diskpart.exe");
+    crate::procutil::hide_window(&mut child);
+    let mut child = child.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
     child
         .stdin
         .take()
@@ -157,9 +165,10 @@ pub fn compact(name: &str) -> io::Result<()> {
             .to_ascii_lowercase()
             .contains("successfully compacted")
     {
-        return Err(io::Error::other(
-            "DiskPart compaction could not be confirmed",
-        ));
+        return Err(io::Error::other(format!(
+            "DiskPart compaction could not be confirmed. {}",
+            admin_hint()
+        )));
     }
     Ok(())
 }
@@ -179,6 +188,7 @@ pub fn distros() -> io::Result<Vec<crate::types::WslDistroInfo>> {
                 reclaimable_estimate_bytes: 0,
                 drive_letter: local[..2].to_owned(),
                 version: 2,
+                compact_note: admin_hint().to_string(),
             })
         })
         .collect()

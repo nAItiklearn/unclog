@@ -86,8 +86,7 @@ fn display_path(path: &Path) -> String {
 }
 
 fn env_path(key: &str, relative: &str) -> Option<PathBuf> {
-    let base = PathBuf::from(std::env::var_os(key)?);
-    Some(base.join(relative))
+    crate::registry::env_path(key, relative)
 }
 
 fn default_config_targets() -> Vec<(String, String, PathBuf)> {
@@ -97,6 +96,9 @@ fn default_config_targets() -> Vec<(String, String, PathBuf)> {
             targets.push((tool.to_string(), surface.to_string(), path));
         }
     };
+    for (tool, surface, path, _) in crate::registry::config_targets() {
+        push(&tool, &surface, Some(path));
+    }
     push(
         "Cursor",
         "mcp_config",
@@ -267,13 +269,167 @@ fn looks_like_placeholder(value: &str) -> bool {
         || lower.contains("xxxxx")
 }
 
+fn supports_env_substitution(tool: &str) -> bool {
+    matches!(
+        tool,
+        "OpenAI Codex CLI"
+            | "OpenAI Codex"
+            | "Claude Code"
+            | "OpenCode"
+            | "Gemini CLI / Antigravity"
+    )
+}
+
+fn env_name_for(provider: &str) -> String {
+    format!(
+        "UNCLOG_{}",
+        provider
+            .chars()
+            .map(|ch| if ch.is_ascii_alphanumeric() {
+                ch.to_ascii_uppercase()
+            } else {
+                '_'
+            })
+            .collect::<String>()
+    )
+}
+
 fn remediation_for(tool: &str) -> String {
-    match tool {
-        "OpenAI Codex" | "Claude Code" | "OpenCode" | "Gemini CLI / Antigravity" => {
-            "Rotate the key. These tools can often read environment variables; Unclog will not rewrite the file until you confirm a preview.".to_string()
-        }
-        _ => "Rotate the key. This tool may pass MCP values as literal strings, so Unclog will not rewrite `${VAR}` placeholders automatically.".to_string(),
+    if supports_env_substitution(tool) {
+        "Rotate the key. These tools can read environment variables; Unclog will rewrite the file only after you confirm a preview.".to_string()
+    } else {
+        "Rotate the key. This tool may pass MCP values as literal strings, so Unclog will not rewrite `${VAR}` placeholders automatically.".to_string()
     }
+}
+
+pub fn preview_remediation(project_path: Option<String>) -> Result<Vec<String>, String> {
+    let report = scan(project_path)?;
+    if report.findings.is_empty() {
+        return Ok(vec![
+            "No keys were found, so there is nothing to remediate.".to_string(),
+        ]);
+    }
+    Ok(report
+        .findings
+        .into_iter()
+        .map(|finding| {
+            if supports_env_substitution(&finding.tool) {
+                format!(
+                    "Would replace the {} key in {}:{} with ${{{}}} after confirmation. The raw key is not shown.",
+                    finding.provider,
+                    finding.path,
+                    finding.line,
+                    env_name_for(&finding.provider)
+                )
+            } else {
+                format!(
+                    "{} does not have a verified environment-variable substitution path. Rotate the {} key at {}:{}.",
+                    finding.tool, finding.provider, finding.path, finding.line
+                )
+            }
+        })
+        .collect())
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct RemediationBackup {
+    original: String,
+    backup: String,
+}
+
+pub fn apply_remediation(project_path: Option<String>) -> Result<Vec<String>, String> {
+    let preview = preview_remediation(project_path.clone())?;
+    let report = scan(project_path)?;
+    let backup_root = crate::datadir::join("backups")?
+        .join(format!("secrets-{}", Utc::now().format("%Y%m%dT%H%M%SZ")));
+    fs::create_dir_all(&backup_root).map_err(|e| e.to_string())?;
+    let mut manifest = Vec::new();
+    let mut changed = Vec::new();
+    let mut rewritten = std::collections::BTreeSet::new();
+    for finding in report.findings {
+        if !supports_env_substitution(&finding.tool) {
+            continue;
+        }
+        let path = paths::checked(Path::new(&finding.path)).map_err(|e| e.to_string())?;
+        let key = display_path(&path);
+        if !rewritten.insert(key.clone()) {
+            continue;
+        }
+        let original = fs::read_to_string(&path).map_err(|e| e.to_string())?;
+        let backup = backup_root.join(format!("{}.bak", rewritten.len()));
+        fs::write(&backup, &original).map_err(|e| e.to_string())?;
+        manifest.push(RemediationBackup {
+            original: key,
+            backup: display_path(&backup),
+        });
+        let mut next = original.clone();
+        for pattern in patterns() {
+            let replacement = format!("${{{}}}", env_name_for(pattern.provider));
+            next = pattern
+                .regex
+                .replace_all(&next, regex::NoExpand(replacement.as_str()))
+                .into_owned();
+        }
+        if next != original {
+            let tmp = path.with_extension("unclog.tmp");
+            fs::write(&tmp, next).map_err(|e| e.to_string())?;
+            fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
+            changed.push(format!(
+                "Rewrote {} to use environment placeholders. Backup stored in the Unclog data folder.",
+                finding.path
+            ));
+        }
+    }
+    fs::write(
+        backup_root.join("manifest.json"),
+        serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())?;
+    if changed.is_empty() {
+        changed.push(
+            "No files were rewritten. Tools without verified substitution were left unchanged."
+                .to_string(),
+        );
+    }
+    changed.insert(0, format!("Preview had {} line(s).", preview.len()));
+    Ok(changed)
+}
+
+pub fn rollback_remediation() -> Result<String, String> {
+    let root = crate::datadir::join("backups")?;
+    let mut latest: Option<PathBuf> = None;
+    if root.exists() {
+        for entry in fs::read_dir(&root).map_err(|e| e.to_string())? {
+            let path = entry.map_err(|e| e.to_string())?.path();
+            if path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with("secrets-"))
+            {
+                latest = Some(match latest {
+                    Some(current) if current > path => current,
+                    _ => path,
+                });
+            }
+        }
+    }
+    let Some(dir) = latest else {
+        return Err("No secret remediation backup is available.".to_string());
+    };
+    let manifest: Vec<RemediationBackup> =
+        serde_json::from_slice(&fs::read(dir.join("manifest.json")).map_err(|e| e.to_string())?)
+            .map_err(|e| e.to_string())?;
+    let mut restored = 0u32;
+    for item in manifest {
+        let original = paths::checked(Path::new(&item.original)).map_err(|e| e.to_string())?;
+        let backup = paths::checked(Path::new(&item.backup)).map_err(|e| e.to_string())?;
+        let bytes = fs::read(&backup).map_err(|e| e.to_string())?;
+        fs::write(&original, bytes).map_err(|e| e.to_string())?;
+        restored += 1;
+    }
+    Ok(format!(
+        "Restored {restored} file(s) from the latest secret backup."
+    ))
 }
 
 fn read_scan_file(path: &Path) -> Result<Option<String>, String> {
@@ -541,5 +697,35 @@ mod tests {
         assert!(findings
             .iter()
             .any(|item| item.provider == "GitHub OAuth token"));
+    }
+
+    #[test]
+    fn remediates_fixture_codex_config_and_rolls_back() {
+        let root = crate::datadir::test_tmp("secrets-remediate");
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join(".codex")).expect("codex");
+        crate::registry::set_test_home(Some(root.clone()));
+        crate::datadir::set_test_data_dir(Some(root.join("data")));
+        let config = root.join(".codex").join("config.toml");
+        fs::write(
+            &config,
+            "api_key = \"sk-proj-abcdefghijklmnopqrstuvwxyz123456\"\n",
+        )
+        .expect("write");
+        let preview =
+            preview_remediation(Some(root.to_string_lossy().into_owned())).expect("preview");
+        assert!(preview.iter().any(|line| line.contains("Would replace")));
+        assert!(!preview
+            .iter()
+            .any(|line| line.contains("abcdefghijklmnopqrstuvwxyz")));
+        apply_remediation(Some(root.to_string_lossy().into_owned())).expect("apply");
+        let rewritten = fs::read_to_string(&config).expect("rewritten");
+        assert!(rewritten.contains("${UNCLOG_OPENAI_PROJECT_KEY}"));
+        assert!(!rewritten.contains("sk-proj-abcdefghijklmnopqrstuvwxyz123456"));
+        rollback_remediation().expect("rollback");
+        let restored = fs::read_to_string(&config).expect("restored");
+        assert!(restored.contains("sk-proj-abcdefghijklmnopqrstuvwxyz123456"));
+        crate::registry::set_test_home(None);
+        crate::datadir::set_test_data_dir(None);
     }
 }

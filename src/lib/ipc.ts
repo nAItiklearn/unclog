@@ -107,6 +107,27 @@ export async function scanSecrets(projectPath: string): Promise<SecretScanReport
   return invoke<SecretScanReport>("scan_secrets", { projectPath });
 }
 
+export async function previewSecretRemediation(projectPath: string): Promise<string[]> {
+  requireTauri();
+  return invoke<string[]>("preview_secret_remediation", { projectPath });
+}
+
+export async function applySecretRemediation(projectPath: string): Promise<string[]> {
+  requireTauri();
+  return invoke<string[]>("apply_secret_remediation", { projectPath });
+}
+
+export async function rollbackSecretRemediation(): Promise<string> {
+  requireTauri();
+  return invoke<string>("rollback_secret_remediation");
+}
+
+export async function openExternalUrl(url: string): Promise<void> {
+  requireTauri();
+  const { openUrl } = await import("@tauri-apps/plugin-opener");
+  await openUrl(url);
+}
+
 export async function scanTokenTax(projectPath: string): Promise<TokenTaxReport> {
   requireTauri();
   return invoke<TokenTaxReport>("scan_token_tax", { projectPath });
@@ -127,6 +148,16 @@ export async function previewMcpProfile(profileName: string): Promise<string[]> 
   return invoke<string[]>("preview_mcp_profile", { profileName });
 }
 
+export async function applyMcpProfile(profileName: string): Promise<string[]> {
+  requireTauri();
+  return invoke<string[]>("apply_mcp_profile", { profileName });
+}
+
+export async function rollbackMcpProfile(): Promise<string[]> {
+  requireTauri();
+  return invoke<string[]>("rollback_mcp_profile");
+}
+
 export async function rebuildSessionIndex(): Promise<SessionIndexReport> {
   requireTauri();
   return invoke<SessionIndexReport>("rebuild_session_index");
@@ -142,9 +173,44 @@ export async function generateHandoff(projectPath: string): Promise<HandoffBrief
   return invoke<HandoffBrief>("generate_handoff", { projectPath });
 }
 
+export async function generateHandoffSelected(
+  projectPath: string,
+  sourceTool: string,
+  sessionId: string,
+  tokenBudget: number,
+): Promise<HandoffBrief> {
+  requireTauri();
+  return invoke<HandoffBrief>("generate_handoff_selected", {
+    projectPath,
+    sourceTool: sourceTool || null,
+    sessionId: sessionId || null,
+    tokenBudget,
+  });
+}
+
+export async function openSession(id: string): Promise<string> {
+  requireTauri();
+  return invoke<string>("open_session", { id });
+}
+
+export async function exportSession(id: string): Promise<string> {
+  requireTauri();
+  return invoke<string>("export_session", { id });
+}
+
 export async function scanQuotaBurn(projectPath: string): Promise<QuotaBurnReport> {
   requireTauri();
   return invoke<QuotaBurnReport>("scan_quota_burn", { projectPath });
+}
+
+export async function previewTokenKillerFix(projectPath: string, killer: string): Promise<string> {
+  requireTauri();
+  return invoke<string>("preview_token_killer_fix", { projectPath, killer });
+}
+
+export async function applyTokenKillerFix(projectPath: string, killer: string): Promise<string> {
+  requireTauri();
+  return invoke<string>("apply_token_killer_fix", { projectPath, killer });
 }
 
 export async function createSnapshot(projectPath: string): Promise<SnapshotInfo> {
@@ -175,9 +241,14 @@ export async function listWorktrees(projectPath: string): Promise<WorktreeInfo[]
   return invoke<WorktreeInfo[]>("list_worktrees", { projectPath });
 }
 
-export async function previewWorktree(projectPath: string, name: string): Promise<string> {
+export async function previewWorktree(
+  projectPath: string,
+  name: string,
+  baseBranch: string,
+  copyFiles: string[],
+): Promise<string> {
   requireTauri();
-  return invoke<string>("preview_worktree", { projectPath, name });
+  return invoke<string>("preview_worktree", { projectPath, name, baseBranch, copyFiles });
 }
 
 export async function worktreeOverlapWarning(projectPath: string): Promise<string> {
@@ -185,19 +256,73 @@ export async function worktreeOverlapWarning(projectPath: string): Promise<strin
   return invoke<string>("worktree_overlap_warning", { projectPath });
 }
 
-export async function createWorktree(projectPath: string, name: string): Promise<WorktreeInfo> {
+export async function createWorktree(
+  projectPath: string,
+  name: string,
+  baseBranch: string,
+  copyFiles: string[],
+): Promise<WorktreeInfo> {
   requireTauri();
-  return invoke<WorktreeInfo>("create_worktree", { projectPath, name });
+  return invoke<WorktreeInfo>("create_worktree", { projectPath, name, baseBranch, copyFiles });
 }
 
-export async function previewRulesSync(projectPath: string): Promise<SyncPreview[]> {
+export async function previewWorktreeMerge(projectPath: string, name: string): Promise<string> {
   requireTauri();
-  return invoke<SyncPreview[]>("preview_rules_sync", { projectPath });
+  return invoke<string>("preview_worktree_merge", { projectPath, name });
 }
 
-export async function applyRulesSync(projectPath: string): Promise<string[]> {
+export async function mergeWorktree(projectPath: string, name: string): Promise<string> {
   requireTauri();
-  return invoke<string[]>("apply_rules_sync", { projectPath });
+  return invoke<string>("merge_worktree", { projectPath, name });
+}
+
+export async function previewWorktreeDiscard(projectPath: string, name: string): Promise<string> {
+  requireTauri();
+  return invoke<string>("preview_worktree_discard", { projectPath, name });
+}
+
+export async function discardWorktree(projectPath: string, name: string): Promise<string> {
+  requireTauri();
+  return invoke<string>("discard_worktree", { projectPath, name });
+}
+
+export async function launchWorktree(path: string, tool: string): Promise<string> {
+  requireTauri();
+  return invoke<string>("launch_worktree", { path, tool });
+}
+
+export async function previewRulesSync(
+  projectPath: string,
+  master: string,
+  ignoreMaster: string,
+  gitExclude: boolean,
+  syncSkills: boolean,
+): Promise<SyncPreview[]> {
+  requireTauri();
+  return invoke<SyncPreview[]>("preview_rules_sync", {
+    projectPath,
+    master,
+    ignoreMaster: ignoreMaster || null,
+    gitExclude,
+    syncSkills,
+  });
+}
+
+export async function applyRulesSync(
+  projectPath: string,
+  master: string,
+  ignoreMaster: string,
+  gitExclude: boolean,
+  syncSkills: boolean,
+): Promise<string[]> {
+  requireTauri();
+  return invoke<string[]>("apply_rules_sync", {
+    projectPath,
+    master,
+    ignoreMaster: ignoreMaster || null,
+    gitExclude,
+    syncSkills,
+  });
 }
 
 export async function previewLzxCompress(path: string): Promise<CompressPreview> {
@@ -237,6 +362,31 @@ export async function snapshotFileDiff(
 export async function readWslConfig(): Promise<string> {
   requireTauri();
   return invoke<string>("read_wslconfig");
+}
+
+export async function previewWslConfig(memory: string, processors: string): Promise<string> {
+  requireTauri();
+  return invoke<string>("preview_wslconfig", { memory, processors });
+}
+
+export async function applyWslConfig(memory: string, processors: string): Promise<string> {
+  requireTauri();
+  return invoke<string>("apply_wslconfig", { memory, processors });
+}
+
+export async function previewColdCompress(): Promise<string[]> {
+  requireTauri();
+  return invoke<string[]>("preview_cold_compress");
+}
+
+export async function applyColdCompress(): Promise<number> {
+  requireTauri();
+  return invoke<number>("apply_cold_compress");
+}
+
+export async function restoreColdCompress(id: string): Promise<string> {
+  requireTauri();
+  return invoke<string>("restore_cold_compress", { id });
 }
 
 export async function readWslRam(): Promise<string> {

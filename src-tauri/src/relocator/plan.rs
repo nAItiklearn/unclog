@@ -10,7 +10,19 @@ pub fn destination(name: &str, letter: char) -> io::Result<PathBuf> {
     if !valid_name(name) || !letter.is_ascii_uppercase() {
         return Err(io::ErrorKind::InvalidInput.into());
     }
-    Ok(PathBuf::from(format!(r"{letter}:\UnclogData\WSL\{name}")))
+    let base = crate::datadir::data_dir().map_err(io::Error::other)?;
+    let dest = base.join("WSL").join(name);
+    let dest_letter = dest
+        .to_string_lossy()
+        .chars()
+        .next()
+        .map(|ch| ch.to_ascii_uppercase());
+    if dest_letter != Some(letter) {
+        return Err(io::Error::other(
+            "configured Unclog data folder is not on the selected destination drive",
+        ));
+    }
+    Ok(dest)
 }
 pub fn diskpart_input(path: &str) -> io::Result<String> {
     let path = path.strip_prefix(r"\\?\").unwrap_or(path);
@@ -44,9 +56,15 @@ mod tests {
     fn planning_never_accepts_an_option_as_a_name() {
         assert!(destination("--help", 'D').is_err());
         assert!(destination("Debian", '/').is_err());
-        assert_eq!(
-            destination("Debian", 'D').unwrap(),
-            PathBuf::from(r"D:\UnclogData\WSL\Debian")
-        );
+        let data = crate::datadir::data_dir().expect("data dir");
+        let letter = data
+            .to_string_lossy()
+            .chars()
+            .next()
+            .unwrap_or('D')
+            .to_ascii_uppercase();
+        let dest = destination("Debian", letter).expect("destination");
+        assert!(dest.ends_with(std::path::Path::new("WSL").join("Debian")));
+        assert!(dest.starts_with(&data));
     }
 }

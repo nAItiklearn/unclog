@@ -2,6 +2,8 @@ pub mod relocator;
 pub mod safety;
 pub mod scanner;
 pub mod secrets;
+pub mod sessions;
+pub mod tokenxray;
 pub mod types;
 
 use chrono::Utc;
@@ -704,6 +706,41 @@ fn scan_secrets(project_path: Option<String>) -> Result<SecretScanReport, String
 }
 
 #[tauri::command(async)]
+fn scan_token_tax(project_path: Option<String>) -> Result<TokenTaxReport, String> {
+    tokenxray::scan(project_path)
+}
+
+#[tauri::command]
+fn list_mcp_profiles() -> Result<Vec<McpProfile>, String> {
+    tokenxray::list_profiles()
+}
+
+#[tauri::command]
+fn save_mcp_profile(profile: McpProfile) -> Result<Vec<McpProfile>, String> {
+    tokenxray::save_profile(profile)
+}
+
+#[tauri::command]
+fn preview_mcp_profile(profile_name: String) -> Result<Vec<String>, String> {
+    tokenxray::preview_profile(&profile_name)
+}
+
+#[tauri::command(async)]
+fn rebuild_session_index() -> Result<SessionIndexReport, String> {
+    sessions::rebuild_index()
+}
+
+#[tauri::command(async)]
+fn search_sessions(query: String) -> Result<Vec<SessionHit>, String> {
+    sessions::search(&query)
+}
+
+#[tauri::command(async)]
+fn generate_handoff(project_path: Option<String>) -> Result<HandoffBrief, String> {
+    sessions::handoff(project_path)
+}
+
+#[tauri::command(async)]
 fn export_diagnostic_log(
     state: tauri::State<'_, AppState>,
 ) -> Result<DiagnosticExportResult, String> {
@@ -784,6 +821,13 @@ pub fn run() {
             discard_relocation_rollback,
             export_diagnostic_log,
             scan_secrets,
+            scan_token_tax,
+            list_mcp_profiles,
+            save_mcp_profile,
+            preview_mcp_profile,
+            rebuild_session_index,
+            search_sessions,
+            generate_handoff,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Unclog desktop application");

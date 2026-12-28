@@ -233,9 +233,59 @@ export interface SecretScanReport {
   scanned_at: string;
 }
 
+export interface TokenTaxItem {
+  tool: string;
+  kind: string;
+  name: string;
+  path: string;
+  enabled: boolean;
+  estimated_tokens: number;
+}
+
+export interface TokenTaxReport {
+  items: TokenTaxItem[];
+  total_tokens: number;
+  context_percent_200k: number;
+  missing_ignores: string[];
+  warnings: string[];
+  scanned_at: string;
+}
+
+export interface McpProfile {
+  name: string;
+  disabled_servers: string[];
+}
+
+export interface SessionHit {
+  id: string;
+  tool: string;
+  path: string;
+  title: string;
+  snippet: string;
+  updated_at: string;
+}
+
+export interface SessionIndexReport {
+  indexed: number;
+  tools: string[];
+  warnings: string[];
+  db_path: string;
+  indexed_at: string;
+}
+
+export interface HandoffBrief {
+  source_tool: string;
+  source_path: string;
+  markdown: string;
+  estimated_tokens: number;
+  generated_at: string;
+}
+
 export type ActiveTab =
   | "scanner"
   | "cleaner"
   | "relocator"
   | "secrets"
+  | "tokens"
+  | "sessions"
   | "settings";

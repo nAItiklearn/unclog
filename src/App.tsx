@@ -8,6 +8,11 @@ import type {
   RulesBundle,
   ScanReport,
   SecretScanReport,
+  TokenTaxReport,
+  McpProfile,
+  SessionIndexReport,
+  SessionHit,
+  HandoffBrief,
 } from "./types";
 import {
   addCustomFolder,
@@ -23,6 +28,13 @@ import {
   restoreQuarantineEntry,
   scanSystem,
   scanSecrets,
+  scanTokenTax,
+  listMcpProfiles,
+  saveMcpProfile,
+  previewMcpProfile,
+  rebuildSessionIndex,
+  searchSessions,
+  generateHandoff,
   discardRelocationRollback,
 } from "./lib/ipc";
 import { applyTheme, readStoredTheme, type ThemeMode } from "./lib/theme";
@@ -32,6 +44,8 @@ import { CleanerQuarantineTab } from "./components/CleanerQuarantineTab";
 import { WslRelocatorTab } from "./components/WslRelocatorTab";
 import { SettingsRulesTab } from "./components/SettingsRulesTab";
 import { SecretShieldTab } from "./components/SecretShieldTab";
+import { TokenTaxTab } from "./components/TokenTaxTab";
+import { SessionHandoffTab } from "./components/SessionHandoffTab";
 import { DryRunCleanupModal, RelocationPreviewModal } from "./components/DryRunModal";
 
 const NAV_ITEMS: { id: ActiveTab; label: string; group: "Workspace" | "System" }[] = [
@@ -39,6 +53,8 @@ const NAV_ITEMS: { id: ActiveTab; label: string; group: "Workspace" | "System" }
   { id: "cleaner", label: "Cleaner & Quarantine", group: "Workspace" },
   { id: "relocator", label: "WSL2 & Relocator", group: "Workspace" },
   { id: "secrets", label: "Secret Shield", group: "Workspace" },
+  { id: "tokens", label: "Token Tax", group: "Workspace" },
+  { id: "sessions", label: "Handoff & Search", group: "Workspace" },
   { id: "settings", label: "Settings & Rules", group: "System" },
 ];
 
@@ -64,6 +80,15 @@ export default function App() {
   const [secretReport, setSecretReport] = useState<SecretScanReport | null>(null);
   const [secretScanning, setSecretScanning] = useState(false);
   const [secretProjectPath, setSecretProjectPath] = useState("D:\\unclog");
+  const [tokenReport, setTokenReport] = useState<TokenTaxReport | null>(null);
+  const [tokenScanning, setTokenScanning] = useState(false);
+  const [mcpProfiles, setMcpProfiles] = useState<McpProfile[]>([]);
+  const [profilePreview, setProfilePreview] = useState<string[]>([]);
+  const [sessionIndex, setSessionIndex] = useState<SessionIndexReport | null>(null);
+  const [sessionHits, setSessionHits] = useState<SessionHit[]>([]);
+  const [handoffBrief, setHandoffBrief] = useState<HandoffBrief | null>(null);
+  const [sessionBusy, setSessionBusy] = useState(false);
+  const [sessionQuery, setSessionQuery] = useState("scanner");
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   const notify = useCallback((msg: string) => {
@@ -497,6 +522,101 @@ export default function App() {
                     notify(`Secret scan failed: ${String(err)}`);
                   } finally {
                     setSecretScanning(false);
+                  }
+                }}
+              />
+            )}
+
+            {activeTab === "tokens" && (
+              <TokenTaxTab
+                report={tokenReport}
+                profiles={mcpProfiles}
+                scanning={tokenScanning}
+                projectPath={secretProjectPath}
+                previewLines={profilePreview}
+                onProjectPathChange={setSecretProjectPath}
+                onScan={async () => {
+                  setTokenScanning(true);
+                  try {
+                    const [next, profiles] = await Promise.all([
+                      scanTokenTax(secretProjectPath),
+                      listMcpProfiles(),
+                    ]);
+                    setTokenReport(next);
+                    setMcpProfiles(profiles);
+                    notify(`Token tax estimate: ${next.total_tokens} tokens.`);
+                  } catch (err) {
+                    notify(`Token tax scan failed: ${String(err)}`);
+                  } finally {
+                    setTokenScanning(false);
+                  }
+                }}
+                onSaveProfile={async (name, disabledServers) => {
+                  try {
+                    const profiles = await saveMcpProfile({
+                      name,
+                      disabled_servers: disabledServers,
+                    });
+                    setMcpProfiles(profiles);
+                    notify(`Saved MCP profile ${name} on D:\\UnclogData.`);
+                  } catch (err) {
+                    notify(`Could not save profile: ${String(err)}`);
+                  }
+                }}
+                onPreviewProfile={async (name) => {
+                  try {
+                    const lines = await previewMcpProfile(name);
+                    setProfilePreview(lines);
+                    notify("Profile preview ready. No config files were changed.");
+                  } catch (err) {
+                    notify(`Profile preview failed: ${String(err)}`);
+                  }
+                }}
+              />
+            )}
+
+            {activeTab === "sessions" && (
+              <SessionHandoffTab
+                indexReport={sessionIndex}
+                hits={sessionHits}
+                brief={handoffBrief}
+                busy={sessionBusy}
+                query={sessionQuery}
+                onQueryChange={setSessionQuery}
+                onRebuild={async () => {
+                  setSessionBusy(true);
+                  try {
+                    const report = await rebuildSessionIndex();
+                    setSessionIndex(report);
+                    notify(`Indexed ${report.indexed} local sessions.`);
+                  } catch (err) {
+                    notify(`Session index failed: ${String(err)}`);
+                  } finally {
+                    setSessionBusy(false);
+                  }
+                }}
+                onSearch={async () => {
+                  setSessionBusy(true);
+                  try {
+                    const hits = await searchSessions(sessionQuery);
+                    setSessionHits(hits);
+                    notify(`Found ${hits.length} session hit(s).`);
+                  } catch (err) {
+                    notify(`Session search failed: ${String(err)}`);
+                  } finally {
+                    setSessionBusy(false);
+                  }
+                }}
+                onHandoff={async () => {
+                  setSessionBusy(true);
+                  try {
+                    const brief = await generateHandoff(secretProjectPath);
+                    setHandoffBrief(brief);
+                    notify(`Handoff brief ready from ${brief.source_tool}.`);
+                  } catch (err) {
+                    notify(`Handoff failed: ${String(err)}`);
+                  } finally {
+                    setSessionBusy(false);
                   }
                 }}
               />

@@ -13,6 +13,11 @@ import type {
   RulesRefreshResult,
   ScanReport,
   SecretScanReport,
+  TokenTaxReport,
+  McpProfile,
+  SessionIndexReport,
+  SessionHit,
+  HandoffBrief,
 } from "../types";
 
 export function isTauriRuntime(): boolean {
@@ -95,4 +100,39 @@ export async function exportDiagnosticLog(): Promise<DiagnosticExportResult> {
 export async function scanSecrets(projectPath: string): Promise<SecretScanReport> {
   requireTauri();
   return invoke<SecretScanReport>("scan_secrets", { projectPath });
+}
+
+export async function scanTokenTax(projectPath: string): Promise<TokenTaxReport> {
+  requireTauri();
+  return invoke<TokenTaxReport>("scan_token_tax", { projectPath });
+}
+
+export async function listMcpProfiles(): Promise<McpProfile[]> {
+  requireTauri();
+  return invoke<McpProfile[]>("list_mcp_profiles");
+}
+
+export async function saveMcpProfile(profile: McpProfile): Promise<McpProfile[]> {
+  requireTauri();
+  return invoke<McpProfile[]>("save_mcp_profile", { profile });
+}
+
+export async function previewMcpProfile(profileName: string): Promise<string[]> {
+  requireTauri();
+  return invoke<string[]>("preview_mcp_profile", { profileName });
+}
+
+export async function rebuildSessionIndex(): Promise<SessionIndexReport> {
+  requireTauri();
+  return invoke<SessionIndexReport>("rebuild_session_index");
+}
+
+export async function searchSessions(query: string): Promise<SessionHit[]> {
+  requireTauri();
+  return invoke<SessionHit[]>("search_sessions", { query });
+}
+
+export async function generateHandoff(projectPath: string): Promise<HandoffBrief> {
+  requireTauri();
+  return invoke<HandoffBrief>("generate_handoff", { projectPath });
 }

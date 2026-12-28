@@ -14,8 +14,8 @@ Unclog is completely free, every feature unlocked, fully local, and fully open s
 
 ## Next version features (implement and verify in this order)
 - [x] 1. Secret and Key Leak Shield across all AI configs
-- [ ] 2. Hidden Token Tax X Ray and MCP profiles
-- [ ] 3. Cross Agent Handoff and unified local session search
+- [x] 2. Hidden Token Tax X Ray and MCP profiles
+- [x] 3. Cross Agent Handoff and unified local session search
 - [ ] 4. 5 Hour Quota Burn Radar and runaway loop alerts
 - [ ] 5. Agent Time Machine snapshots and restore
 - [ ] 6. Parallel Agent Worktree Studio
@@ -28,6 +28,9 @@ Unclog is completely free, every feature unlocked, fully local, and fully open s
 - Windsurf MCP config is not installed at the spec path on this laptop, so Windsurf secret scanning is not marked verified.
 - BitLocker labels stay `unknown` without administrator rights. `manage-bde` is denied in this session. This is expected for a zero-admin daily app.
 - Checks: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` (29 passed), `npx tsc --noEmit`, `npm run build`.
+- Token Tax live IPC: Cursor/OpenCode/VS Code/Gemini `unityMCP`, Codex `node_repl` enabled and `cua_repl` disabled, `AGENTS.md` 5889 bytes estimated as 1473 tokens. Missing `.cursorignore`, `.claudeignore`, `.geminiignore` matched the real project folder. Saved profile `Lean Coding` to `D:\UnclogData\mcp-profiles.json`. Preview apply listed the three enabled servers and changed no configs. Apply/rollback passed on a disposable copy under `D:\unclog\.test-tmp\mcp-profile`. Real MCP config rewrite is waiting for user confirmation.
+- Session index live IPC: 335 sessions written to `D:\UnclogData\sessions.sqlite`. Search for `scanner` returned real Codex rollout files that exist on disk. Handoff brief used the latest Antigravity summary and real `git status` / `git diff --stat` from `D:\unclog`. Windsurf workspaceStorage is empty on this laptop. Gemini CLI `%USERPROFILE%\.gemini\tmp\*\chats` is missing; Antigravity summaries were used instead.
+- Rechecked after features 2 and 3: `cargo clippy --all-targets -- -D warnings`, `cargo test` (34 passed), `npx tsc --noEmit`, `npm run build`.
 
 ---
 

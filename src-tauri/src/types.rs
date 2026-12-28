@@ -350,3 +350,57 @@ pub struct SecretScanReport {
     pub warnings: Vec<String>,
     pub scanned_at: String,
 }
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct TokenTaxItem {
+    pub tool: String,
+    pub kind: String,
+    pub name: String,
+    pub path: String,
+    pub enabled: bool,
+    pub estimated_tokens: u32,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct TokenTaxReport {
+    pub items: Vec<TokenTaxItem>,
+    pub total_tokens: u32,
+    pub context_percent_200k: u32,
+    pub missing_ignores: Vec<String>,
+    pub warnings: Vec<String>,
+    pub scanned_at: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct McpProfile {
+    pub name: String,
+    pub disabled_servers: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct SessionHit {
+    pub id: String,
+    pub tool: String,
+    pub path: String,
+    pub title: String,
+    pub snippet: String,
+    pub updated_at: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct SessionIndexReport {
+    pub indexed: u32,
+    pub tools: Vec<String>,
+    pub warnings: Vec<String>,
+    pub db_path: String,
+    pub indexed_at: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct HandoffBrief {
+    pub source_tool: String,
+    pub source_path: String,
+    pub markdown: String,
+    pub estimated_tokens: u32,
+    pub generated_at: String,
+}
